@@ -28,6 +28,23 @@ to the next land on its own when a land's scripts finish.
 | L | Put the leash on the creature or let it go |
 | Space | Skip to the next line of dialogue |
 | P | Pause |
+| Cmd+S (Ctrl+S) | Save the game |
+| Cmd+O (Ctrl+O) | Load the last save |
+
+### Save and load
+
+Cmd+S saves the game, and Cmd+O goes back to the last save (Ctrl on Linux
+and Windows). The save goes to `~/Library/Application Support/rust-bw1/quicksave.sav`
+on macOS, `%APPDATA%\rust-bw1` on Windows and `~/.local/share/rust-bw1`
+elsewhere. To start the window from a save, use:
+
+```sh
+cargo run --locked --release -- --load-campaign /path/to/black-and-white-142 [save]
+```
+
+Without a path it loads the quick save. A save stores only what play
+changed and reads the scripts and lands again from the installation, so it
+needs the same 1.42 installation it was made with.
 
 To cast a one-shot miracle, tap it to ready it in the hand, then click where
 it should land. A food miracle fills the village store it lands on.
