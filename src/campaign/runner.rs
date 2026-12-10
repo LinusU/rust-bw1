@@ -214,7 +214,9 @@ pub fn run_headless(install: &Path, seconds: f64, land: u32) -> io::Result<()> {
     let mut campaign = Campaign::starting_at(&install.canonicalize()?, land)?;
     campaign.host.world.verbose = true;
     campaign.host.record_polls = true;
-    let trace = std::env::var_os("CAMPAIGN_TRACE").is_some();
+    // CAMPAIGN_TRACE=all traces every task the storyline started, not
+    // only the chain it waits on.
+    let trace = std::env::var("CAMPAIGN_TRACE").ok();
     let mut player = super::autoplay::Autoplayer::new();
     let mut next_report = 0.0;
     while campaign.vm.time() < seconds && !campaign.finished() {
@@ -225,8 +227,10 @@ pub fn run_headless(install: &Path, seconds: f64, land: u32) -> io::Result<()> {
         if campaign.vm.time() >= next_report {
             next_report += 60.0;
             report(&campaign);
-            if trace {
-                trace_chain(&campaign, &campaign.vm.wait_chain("LandControlAll"));
+            match trace.as_deref() {
+                Some("all") => trace_chain(&campaign, &campaign.vm.descendants("LandControlAll")),
+                Some(_) => trace_chain(&campaign, &campaign.vm.wait_chain("LandControlAll")),
+                None => {}
             }
         }
     }
