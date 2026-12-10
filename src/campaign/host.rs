@@ -1218,7 +1218,12 @@ impl CampaignHost {
             ),
             "GET_MANA_FOR_SPELL" => float(0.0),
             "SPELL_AT_POS" | "SPELL_AT_POINT" | "SPELL_AT_THING" => {
-                object(world.create(ObjectType::OneShotSpell, -1, Vec3::ZERO))
+                // The effect of a spell a script casts, not one to take.
+                let id = world.create(ObjectType::OneShotSpell, -1, Vec3::ZERO);
+                if let Some(spell) = world.get_mut(id) {
+                    spell.pickupable = false;
+                }
+                object(id)
             }
             "PLAYER_SPELL_CAST_TIME" | "PLAYER_SPELL_LAST_CAST" => float(0.0),
             "GET_LAST_SPELL_CAST_POS" => cells(Vec3::ZERO),
