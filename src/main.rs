@@ -1,3 +1,4 @@
+mod campaign;
 mod data_audit;
 mod game;
 mod land_animals;

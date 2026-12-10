@@ -1,0 +1,787 @@
+//! The game state that challenge scripts observe and change.
+//!
+//! Positions use the original game coordinates: x and z across the land and
+//! y up. The world is independent of rendering so the campaign can run
+//! headless; the Bevy front-end mirrors it.
+
+use std::collections::BTreeMap;
+
+use bevy::math::{Quat, Vec2, Vec3};
+
+use crate::legacy::Landscape;
+
+/// Script object types (`SCRIPT_OBJECT_TYPE`), in the order the scripts use.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Default)]
+#[repr(u32)]
+pub enum ObjectType {
+    #[default]
+    None = 0,
+    Marker,
+    Abode,
+    Feature,
+    Villager,
+    VillagerChild,
+    Animal,
+    Reward,
+    MobileStatic,
+    Town,
+    Dance,
+    Flock,
+    Creature,
+    DeadTree,
+    InfluenceRing,
+    WeatherThing,
+    Store,
+    Timer,
+    Citadel,
+    WorshipSite,
+    MobileObject,
+    Bird,
+    Tree,
+    Vortex,
+    SpellSeed,
+    Poo,
+    Whale,
+    Ark,
+    Ball,
+    Mist,
+    OneShotSpell,
+    OneShotSpellInHand,
+    PuzzleGame,
+    Rock,
+    Totem,
+    Field,
+    SpellDispenser,
+    Highlight,
+    ComputerPlayer,
+    Scaffold,
+    TotemStatue,
+    AnimatedStatic,
+    SpecialField,
+    Die,
+    CreatureIsleBuilding,
+    Dolphin,
+    Cannon,
+    DumbCreature,
+    Flowers,
+    FemaleCreature,
+}
+
+impl ObjectType {
+    pub fn from_script(value: i32) -> Self {
+        if (0..=49).contains(&value) {
+            // SAFETY: the enum is `repr(u32)` with contiguous values 0..=49.
+            unsafe { std::mem::transmute::<u32, Self>(value as u32) }
+        } else {
+            Self::None
+        }
+    }
+
+    pub fn is_person(self) -> bool {
+        matches!(self, Self::Villager | Self::VillagerChild)
+    }
+
+    pub fn is_living(self) -> bool {
+        matches!(
+            self,
+            Self::Villager | Self::VillagerChild | Self::Animal | Self::Creature | Self::Bird
+        )
+    }
+
+    /// Whether the hand can pick objects of this type up by default.
+    pub fn pickupable(self) -> bool {
+        matches!(
+            self,
+            Self::Villager
+                | Self::VillagerChild
+                | Self::Animal
+                | Self::Rock
+                | Self::MobileObject
+                | Self::MobileStatic
+                | Self::Tree
+                | Self::Reward
+                | Self::Ball
+                | Self::Poo
+                | Self::SpellSeed
+                | Self::OneShotSpell
+        )
+    }
+
+    /// Default walking speed, in game units per second.
+    pub fn speed(self) -> f32 {
+        match self {
+            Self::Creature => 14.0,
+            Self::Villager | Self::VillagerChild => 6.0,
+            Self::Animal => 7.0,
+            Self::Flock => 6.0,
+            _ => 8.0,
+        }
+    }
+}
+
+/// Values given to [`World::spawn`].
+#[derive(Clone, Debug)]
+pub struct Spawn {
+    pub kind: ObjectType,
+    pub subtype: i32,
+    pub position: Vec3,
+    pub player: i32,
+    pub name: String,
+    pub scale: f32,
+    pub angle: f32,
+    pub built: f32,
+    pub age: f32,
+    pub town_index: Option<i32>,
+    pub town_position: Option<Vec2>,
+    pub alias: Option<ObjectType>,
+}
+
+impl Default for Spawn {
+    fn default() -> Self {
+        Self {
+            kind: ObjectType::None,
+            subtype: -1,
+            position: Vec3::ZERO,
+            player: 0,
+            name: String::new(),
+            scale: 1.0,
+            angle: 0.0,
+            built: 1.0,
+            age: 20.0,
+            town_index: None,
+            town_position: None,
+            alias: None,
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Motion {
+    pub target: Vec3,
+    pub radius: f32,
+    pub speed: f32,
+}
+
+#[derive(Clone, Debug)]
+pub struct Object {
+    pub id: u32,
+    pub kind: ObjectType,
+    pub alias: Option<ObjectType>,
+    pub subtype: i32,
+    pub position: Vec3,
+    pub angle: f32,
+    pub scale: f32,
+    pub health: f32,
+    pub player: i32,
+    pub name: String,
+    pub age: f32,
+    pub built: f32,
+    pub town: Option<u32>,
+    pub town_index: Option<i32>,
+    pub alive: bool,
+    pub active: bool,
+    pub pickupable: bool,
+    pub moveable: bool,
+    pub indestructible: bool,
+    pub scripted: bool,
+    pub on_fire: bool,
+    pub skeleton: bool,
+    pub open: bool,
+    pub motion: Option<Motion>,
+    pub velocity: Vec3,
+    pub script_state: i32,
+    pub animation: i32,
+    pub timer: Option<(f64, f32)>,
+    pub highlight: Option<Highlight>,
+    pub flock: Option<u32>,
+    pub belief: [f32; 8],
+    pub resources: [f32; 3],
+    pub carrying: i32,
+    pub magic: i32,
+    pub created_at: f64,
+    pub hit: bool,
+    pub high_detail: bool,
+    /// Properties without dedicated fields, by `SCRIPT_OBJECT_PROPERTY`.
+    pub properties: std::collections::HashMap<i32, f32>,
+}
+
+impl Object {
+    pub fn matches(&self, kind: ObjectType, subtype: i32) -> bool {
+        (self.kind == kind || self.alias == Some(kind))
+            && (subtype == ANY_SUBTYPE || subtype == self.subtype)
+            && self.alive
+    }
+
+    pub fn flat(&self) -> Vec2 {
+        Vec2::new(self.position.x, self.position.z)
+    }
+}
+
+/// `SCRIPT_FIND_TYPE_ANY`.
+pub const ANY_SUBTYPE: i32 = 5000;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Highlight {
+    /// 0 bronze, 1 silver, 2 gold and so on (`HIGHLIGHT_INFO`).
+    pub kind: i32,
+    pub challenge: i32,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct CameraMove {
+    pub from: Vec3,
+    pub to: Vec3,
+    pub start: f64,
+    pub duration: f32,
+}
+
+impl CameraMove {
+    fn at(&self, now: f64) -> (Vec3, bool) {
+        if self.duration <= 0.0 {
+            return (self.to, true);
+        }
+        let t = (((now - self.start) / self.duration as f64) as f32).clamp(0.0, 1.0);
+        let eased = t * t * (3.0 - 2.0 * t);
+        (self.from.lerp(self.to, eased), t >= 1.0)
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Camera {
+    pub position: Vec3,
+    pub focus: Vec3,
+    pub position_move: Option<CameraMove>,
+    pub focus_move: Option<CameraMove>,
+    pub follow: Option<u32>,
+    pub owner: Option<u32>,
+    pub widescreen: bool,
+    pub lens: f32,
+}
+
+impl Camera {
+    pub fn arrived(&self) -> bool {
+        self.position_move.is_none() && self.focus_move.is_none()
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Line {
+    pub text: i32,
+    pub started: f64,
+    pub read: bool,
+    pub temporary: Option<String>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Dialogue {
+    pub owner: Option<u32>,
+    pub line: Option<Line>,
+    /// Lines the player has seen, newest last, for the on-screen log.
+    pub history: Vec<i32>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Spirit {
+    pub visible: bool,
+    pub pointing: Option<Vec3>,
+    pub speaking: bool,
+}
+
+#[derive(Clone, Debug)]
+pub struct Challenge {
+    pub id: i32,
+    pub title: i32,
+    pub quest: bool,
+    pub success: f32,
+    pub position: Vec3,
+}
+
+#[derive(Clone, Debug)]
+pub struct ScreenText {
+    pub text: i32,
+    pub started: f64,
+    pub duration: f32,
+    pub permanent: bool,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Fade {
+    pub target: f32,
+    pub from: f32,
+    pub start: f64,
+    pub duration: f32,
+    pub colour: [f32; 3],
+}
+
+impl Fade {
+    pub fn level(&self, now: f64) -> f32 {
+        if self.duration <= 0.0 {
+            return self.target;
+        }
+        let t = (((now - self.start) / self.duration as f64) as f32).clamp(0.0, 1.0);
+        self.from + (self.target - self.from) * t
+    }
+
+    pub fn finished(&self, now: f64) -> bool {
+        now - self.start >= self.duration as f64 - 1e-6
+    }
+}
+
+/// Things the player did since scripts last looked, gathered by the front-end
+/// or the autoplayer.
+#[derive(Clone, Debug, Default)]
+pub struct Input {
+    pub clicked: Option<u32>,
+    pub keys: Vec<i32>,
+    pub skip_line: bool,
+}
+
+#[derive(Clone, Debug)]
+pub struct Hand {
+    pub position: Vec3,
+    pub held: Option<u32>,
+    /// Object the hand most recently released, for `GET_OBJECT_DROPPED`
+    /// style checks.
+    pub dropped: Option<u32>,
+}
+
+pub struct World {
+    pub land_name: String,
+    pub landscape: Option<std::sync::Arc<Landscape>>,
+    pub objects: BTreeMap<u32, Object>,
+    next_id: u32,
+    pub time: f64,
+    pub game_hour: f32,
+    pub game_time_running: bool,
+    pub camera: Camera,
+    pub dialogue: Dialogue,
+    pub spirits: [Spirit; 3],
+    pub hand: Hand,
+    pub input: Input,
+    pub challenges: Vec<Challenge>,
+    pub screen_texts: Vec<ScreenText>,
+    pub fade: Fade,
+    pub music: Option<i32>,
+    pub pending_land: Option<String>,
+    pub land_number: u32,
+    pub mana: [f32; 8],
+    pub player_magic: Vec<(i32, i32)>,
+    pub game_speed_owner: Option<u32>,
+    pub interaction: i32,
+    pub creature: Option<u32>,
+    /// When the current hand demonstration ends.
+    pub hand_demo_until: f64,
+    /// Running totals of player camera input, read with `GET_TOTAL_EVENTS`.
+    pub events: std::collections::HashMap<i32, f32>,
+    pub log: Vec<String>,
+    pub verbose: bool,
+}
+
+/// Event numbers scripts pass to `GET_TOTAL_EVENTS`.
+pub mod event {
+    /// Degrees the player rotated the camera around its focus.
+    pub const ROTATE: i32 = 25;
+    /// Degrees the player tilted the camera.
+    pub const PITCH: i32 = 28;
+    /// Distance the player zoomed the camera.
+    pub const ZOOM: i32 = 29;
+    /// Double clicks on the land that moved the camera.
+    pub const DOUBLE_CLICK_LAND: i32 = 30;
+    /// Double clicks on an object that moved the camera.
+    pub const DOUBLE_CLICK_OBJECT: i32 = 31;
+}
+
+impl World {
+    pub fn new() -> Self {
+        Self {
+            land_name: String::new(),
+            landscape: None,
+            objects: BTreeMap::new(),
+            next_id: 1,
+            time: 0.0,
+            game_hour: 12.0,
+            game_time_running: true,
+            camera: Camera {
+                position: Vec3::new(1500.0, 200.0, 2000.0),
+                focus: Vec3::new(1600.0, 20.0, 2100.0),
+                position_move: None,
+                focus_move: None,
+                follow: None,
+                owner: None,
+                widescreen: false,
+                lens: 60.0,
+            },
+            dialogue: Dialogue::default(),
+            spirits: Default::default(),
+            hand: Hand {
+                position: Vec3::ZERO,
+                held: None,
+                dropped: None,
+            },
+            input: Input::default(),
+            challenges: Vec::new(),
+            screen_texts: Vec::new(),
+            fade: Fade::default(),
+            music: None,
+            pending_land: None,
+            land_number: 1,
+            mana: [0.0; 8],
+            player_magic: Vec::new(),
+            game_speed_owner: None,
+            interaction: 0,
+            creature: None,
+            hand_demo_until: 0.0,
+            events: Default::default(),
+            log: Vec::new(),
+            verbose: false,
+        }
+    }
+
+    /// Replaces the land and its map objects. Script-created objects that
+    /// matter across lands (the player's creature) are kept.
+    pub fn load_land(
+        &mut self,
+        name: &str,
+        landscape: std::sync::Arc<Landscape>,
+        spawns: Vec<Spawn>,
+    ) {
+        let creature = self.creature.and_then(|id| self.objects.remove(&id));
+        self.objects.clear();
+        self.challenges.clear();
+        self.screen_texts.clear();
+        self.hand.held = None;
+        self.land_name = name.to_owned();
+        self.landscape = Some(landscape);
+        let mut towns: Vec<(Vec2, u32)> = Vec::new();
+        for spawn in spawns {
+            let town_position = spawn.town_position;
+            let kind = spawn.kind;
+            let id = self.spawn(spawn);
+            if kind == ObjectType::Town {
+                let at = self.objects[&id].flat();
+                towns.push((at, id));
+            } else if let Some(at) = town_position
+                && let Some((_, town)) = towns.iter().find(|(p, _)| p.distance(at) < 0.5)
+            {
+                self.objects.get_mut(&id).unwrap().town = Some(*town);
+            }
+        }
+        if let Some(mut creature) = creature {
+            creature.motion = None;
+            let id = creature.id;
+            creature.position = self.ground(self.camera.focus);
+            self.objects.insert(id, creature);
+        }
+    }
+
+    pub fn ground(&self, at: Vec3) -> Vec3 {
+        Vec3::new(at.x, self.height(at.x, at.z), at.z)
+    }
+
+    pub fn height(&self, x: f32, z: f32) -> f32 {
+        self.landscape
+            .as_ref()
+            .and_then(|land| land.height_at(x, z))
+            .unwrap_or(0.0)
+    }
+
+    pub fn spawn(&mut self, spawn: Spawn) -> u32 {
+        let id = self.next_id;
+        self.next_id += 1;
+        self.objects.insert(
+            id,
+            Object {
+                id,
+                kind: spawn.kind,
+                alias: spawn.alias,
+                subtype: spawn.subtype,
+                position: spawn.position,
+                angle: spawn.angle,
+                scale: spawn.scale,
+                health: 1.0,
+                player: spawn.player,
+                name: spawn.name,
+                age: spawn.age,
+                built: spawn.built,
+                town: None,
+                town_index: spawn.town_index,
+                alive: true,
+                active: true,
+                pickupable: spawn.kind.pickupable(),
+                moveable: true,
+                indestructible: false,
+                scripted: false,
+                on_fire: false,
+                skeleton: false,
+                open: false,
+                motion: None,
+                velocity: Vec3::ZERO,
+                script_state: 0,
+                animation: 0,
+                timer: None,
+                highlight: None,
+                flock: None,
+                belief: [0.0; 8],
+                resources: [0.0; 3],
+                carrying: 0,
+                magic: 0,
+                created_at: self.time,
+                hit: false,
+                high_detail: false,
+                properties: Default::default(),
+            },
+        );
+        id
+    }
+
+    pub fn create(&mut self, kind: ObjectType, subtype: i32, position: Vec3) -> u32 {
+        let position = if position.y == 0.0 {
+            self.ground(position)
+        } else {
+            position
+        };
+        let id = self.spawn(Spawn {
+            kind,
+            subtype,
+            position,
+            ..Spawn::default()
+        });
+        id
+    }
+
+    pub fn get(&self, id: u32) -> Option<&Object> {
+        self.objects.get(&id).filter(|object| object.alive)
+    }
+
+    pub fn get_mut(&mut self, id: u32) -> Option<&mut Object> {
+        self.objects.get_mut(&id).filter(|object| object.alive)
+    }
+
+    pub fn position(&self, id: u32) -> Vec3 {
+        if id == 0 {
+            return Vec3::ZERO;
+        }
+        self.get(id).map_or(Vec3::ZERO, |object| object.position)
+    }
+
+    pub fn delete(&mut self, id: u32) {
+        if let Some(object) = self.objects.get_mut(&id) {
+            object.alive = false;
+        }
+        if self.hand.held == Some(id) {
+            self.hand.held = None;
+        }
+        self.objects.remove(&id);
+    }
+
+    pub fn find_near(
+        &self,
+        kind: ObjectType,
+        subtype: i32,
+        at: Vec3,
+        radius: f32,
+        excluding_scripted: bool,
+    ) -> Option<u32> {
+        let at = Vec2::new(at.x, at.z);
+        self.objects
+            .values()
+            .filter(|object| object.matches(kind, subtype))
+            .filter(|object| !(excluding_scripted && object.scripted))
+            .map(|object| (object.flat().distance(at), object.id))
+            .filter(|(distance, _)| *distance <= radius)
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .map(|(_, id)| id)
+    }
+
+    pub fn members(&self, container: u32) -> impl Iterator<Item = &Object> {
+        self.objects.values().filter(move |object| {
+            object.alive && (object.town == Some(container) || object.flock == Some(container))
+        })
+    }
+
+    /// The town an object belongs to, or the nearest one.
+    pub fn town_of(&self, id: u32) -> Option<u32> {
+        let object = self.get(id)?;
+        if object.kind == ObjectType::Town {
+            return Some(id);
+        }
+        object.town.or_else(|| {
+            self.objects
+                .values()
+                .filter(|town| town.kind == ObjectType::Town && town.alive)
+                .min_by(|a, b| {
+                    a.flat()
+                        .distance(object.flat())
+                        .total_cmp(&b.flat().distance(object.flat()))
+                })
+                .map(|town| town.id)
+        })
+    }
+
+    pub fn say(&mut self, message: String) {
+        if self.verbose {
+            eprintln!("[{:7.1}] {message}", self.time);
+        }
+        self.log.push(message);
+        if self.log.len() > 400 {
+            self.log.drain(..200);
+        }
+    }
+
+    pub fn add_event(&mut self, event: i32, amount: f32) {
+        *self.events.entry(event).or_default() += amount.abs();
+    }
+
+    /// The player turns the camera around its focus.
+    pub fn rotate_camera(&mut self, degrees: f32) {
+        let camera = &mut self.camera;
+        let offset = camera.position - camera.focus;
+        let turned = Quat::from_rotation_y(degrees.to_radians()) * offset;
+        camera.position = camera.focus + turned;
+        self.add_event(event::ROTATE, degrees);
+    }
+
+    /// The player tilts the camera up or down around its focus.
+    pub fn pitch_camera(&mut self, degrees: f32) {
+        let camera = &mut self.camera;
+        let offset = camera.position - camera.focus;
+        let flat = Vec2::new(offset.x, offset.z).length();
+        let pitch = (offset.y.atan2(flat) + degrees.to_radians()).clamp(0.1, 1.5);
+        let length = offset.length();
+        let heading = Vec2::new(offset.x, offset.z).normalize_or(Vec2::X);
+        camera.position = camera.focus
+            + Vec3::new(
+                heading.x * pitch.cos(),
+                pitch.sin(),
+                heading.y * pitch.cos(),
+            ) * length;
+        self.add_event(event::PITCH, degrees);
+    }
+
+    /// The player moves the camera towards or away from its focus.
+    pub fn zoom_camera(&mut self, distance: f32) {
+        let camera = &mut self.camera;
+        let offset = camera.position - camera.focus;
+        let length = (offset.length() - distance).clamp(10.0, 2000.0);
+        camera.position = camera.focus + offset.normalize_or(Vec3::Y) * length;
+        self.add_event(event::ZOOM, distance);
+    }
+
+    /// The player double-clicks to send the camera to a place.
+    pub fn double_click(&mut self, at: Vec3, on_object: bool) {
+        let shift = at - self.camera.focus;
+        self.camera.focus += shift;
+        self.camera.position += shift;
+        self.add_event(
+            if on_object {
+                event::DOUBLE_CLICK_OBJECT
+            } else {
+                event::DOUBLE_CLICK_LAND
+            },
+            1.0,
+        );
+    }
+
+    /// Moves objects, cameras and fades forward.
+    pub fn update(&mut self, seconds: f32) {
+        self.time += seconds as f64;
+        if self.game_time_running {
+            self.game_hour = (self.game_hour + seconds / 60.0) % 24.0;
+        }
+        let now = self.time;
+        if let Some(mv) = &self.camera.position_move {
+            let (at, done) = mv.at(now);
+            self.camera.position = at;
+            if done {
+                self.camera.position_move = None;
+            }
+        }
+        if let Some(mv) = &self.camera.focus_move {
+            let (at, done) = mv.at(now);
+            self.camera.focus = at;
+            if done {
+                self.camera.focus_move = None;
+            }
+        }
+        if let Some(target) = self.camera.follow
+            && let Some(object) = self.get(target)
+        {
+            self.camera.focus = object.position;
+        }
+        let held = self.hand.held;
+        let landscape = self.landscape.clone();
+        let height = |x: f32, z: f32| {
+            landscape
+                .as_ref()
+                .and_then(|land| land.height_at(x, z))
+                .unwrap_or(0.0)
+        };
+        let mut flocks: Vec<(u32, Vec3)> = Vec::new();
+        for object in self.objects.values_mut() {
+            if Some(object.id) == held {
+                continue;
+            }
+            if object.velocity != Vec3::ZERO {
+                object.velocity.y -= 30.0 * seconds;
+                object.position += object.velocity * seconds;
+                let ground = height(object.position.x, object.position.z);
+                if object.position.y <= ground {
+                    object.position.y = ground;
+                    object.velocity = Vec3::ZERO;
+                    object.hit = true;
+                }
+                continue;
+            }
+            if let Some(motion) = &object.motion {
+                let flat = Vec2::new(object.position.x, object.position.z);
+                let target = Vec2::new(motion.target.x, motion.target.z);
+                let offset = target - flat;
+                let distance = offset.length();
+                let step = motion.speed * seconds;
+                if motion.radius < 1.0 && distance <= step {
+                    // Scripts wait for exact arrival at small radii.
+                    object.position = motion.target;
+                    object.motion = None;
+                } else if distance <= motion.radius {
+                    object.motion = None;
+                } else {
+                    let next = flat + offset / distance * step.min(distance);
+                    object.angle = offset.x.atan2(offset.y);
+                    object.position = Vec3::new(next.x, height(next.x, next.y), next.y);
+                }
+            }
+            if object.kind == ObjectType::Flock {
+                flocks.push((object.id, object.position));
+            }
+        }
+        // Flock members trail their flock.
+        for (flock, at) in flocks {
+            for object in self.objects.values_mut() {
+                if object.flock == Some(flock) && object.motion.is_none() {
+                    let flat = Vec2::new(object.position.x, object.position.z);
+                    let target = Vec2::new(at.x, at.z);
+                    if flat.distance(target) > 12.0 {
+                        object.motion = Some(Motion {
+                            target: at,
+                            radius: 6.0,
+                            speed: object.kind.speed(),
+                        });
+                    }
+                }
+            }
+        }
+        if let Some(id) = held
+            && let Some(object) = self.objects.get_mut(&id)
+        {
+            object.position = self.hand.position + Vec3::Y * 4.0;
+        }
+        self.screen_texts
+            .retain(|text| text.permanent || now - text.started < text.duration as f64);
+    }
+}
+
+impl Default for World {
+    fn default() -> Self {
+        Self::new()
+    }
+}
