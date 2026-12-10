@@ -235,8 +235,7 @@ pub fn run(
                 temple_view,
                 effect_view::draw_effects,
                 effect_view::tint_models,
-                vortex_view::draw_vortices,
-                grow_fields,
+                (vortex_view::draw_vortices, grow_fields, follow_hour),
                 temple_map::show_temple_map,
                 draw_ui,
                 draw_subtitles,
@@ -557,6 +556,11 @@ fn visible_kind(kind: ObjectType) -> bool {
             | ObjectType::Dance
             | ObjectType::Field
     )
+}
+
+/// Lights the land by the hour of the world's day, which scripts set.
+fn follow_hour(game: Res<Game>, mut clock: ResMut<SceneClock>) {
+    clock.follow(game.campaign.world().game_hour);
 }
 
 /// How long a field takes to ripen, in game seconds.

@@ -114,6 +114,12 @@ impl SceneClock {
         }
     }
 
+    /// Follows a clock kept elsewhere, such as a campaign's.
+    pub fn follow(&mut self, hour: f32) {
+        self.hour = hour.rem_euclid(24.0);
+        self.running = false;
+    }
+
     fn lighting(&self) -> Lighting {
         let angle = (self.hour - 6.0) * std::f32::consts::TAU / 24.0;
         let elevation = angle.sin();
