@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 
 use bevy::math::{Quat, Vec2, Vec3};
 
+use super::hand_demo::HandDemo;
 use crate::legacy::Landscape;
 
 /// Script object types (`SCRIPT_OBJECT_TYPE`), in the order the scripts use.
@@ -411,8 +412,10 @@ pub struct World {
     pub game_speed_owner: Option<u32>,
     pub interaction: i32,
     pub creature: Option<u32>,
-    /// When the current hand demonstration ends.
-    pub hand_demo_until: f64,
+    /// The hand demonstration under way. A saved game forgets it, which its
+    /// script takes for having finished.
+    #[serde(skip)]
+    pub hand_demo: Option<HandDemo>,
     /// Creatures fighting each other, in pairs.
     pub fights: Vec<(u32, u32)>,
     /// Each fighter's current move, and until when it lasts.
@@ -638,7 +641,7 @@ impl World {
             game_speed_owner: None,
             interaction: 0,
             creature: None,
-            hand_demo_until: 0.0,
+            hand_demo: None,
             plinths: BTreeMap::new(),
             actions: BTreeMap::new(),
             fights: Vec::new(),
@@ -1535,6 +1538,18 @@ impl World {
             && let Some(object) = self.get(target)
         {
             self.camera.focus = object.position;
+        }
+        if let Some(demo) = &mut self.hand_demo {
+            demo.advance(seconds);
+            let frame = demo.frame();
+            // The recording takes the camera.
+            self.camera.position = frame.camera;
+            self.camera.focus = frame.focus;
+            self.camera.position_move = None;
+            self.camera.focus_move = None;
+            if demo.finished() {
+                self.hand_demo = None;
+            }
         }
         let held = self.hand.held;
         let landscape = self.landscape.clone();

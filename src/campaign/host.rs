@@ -9,6 +9,7 @@ use bevy::math::{Vec2, Vec3};
 
 use super::{
     effects,
+    hand_demo::{HandDemo, Recording},
     text::TextTable,
     world::{CameraMove, Challenge, Fade, Highlight, Line, Motion, ObjectType, ScreenText, World},
 };
@@ -1204,10 +1205,22 @@ impl CampaignHost {
             "NUM_MOUSE_BUTTONS" => float(3.0),
             // Scripts wait on this right after starting a demonstration, so
             // it reports whether the demonstration has finished.
-            "IS_PLAYING_HAND_DEMO" => boolean(now >= world.hand_demo_until),
-            "HAND_DEMO_TRIGGER" => boolean(true),
+            "IS_PLAYING_HAND_DEMO" => boolean(world.hand_demo.is_none()),
+            "HAND_DEMO_TRIGGER" => {
+                boolean(world.hand_demo.as_mut().is_none_or(HandDemo::take_mark))
+            }
             "PLAY_HAND_DEMO" => {
-                world.hand_demo_until = now + 3.0;
+                let name = context.string(a[0]);
+                world.hand_demo = self
+                    .install
+                    .as_ref()
+                    .and_then(|install| {
+                        Recording::read(install, &name)
+                            .inspect_err(|error| eprintln!("No hand demonstration: {error}"))
+                            .ok()
+                    })
+                    .map(|recording| HandDemo::new(recording, a[1].truthy()));
+                self.world.say(format!("hand demonstration {name}"));
                 vec![]
             }
             // The game plays a movie and comes back to the land afterwards,

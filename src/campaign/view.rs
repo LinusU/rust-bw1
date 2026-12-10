@@ -26,6 +26,7 @@ use bevy::{
 
 use super::{
     creature::ACTION,
+    hand_demo::HandDemo,
     runner::{Campaign, land_script},
     world::{FIGHT_HEALTH, INTERACTION, ObjectType, World as ScriptWorld, fight},
 };
@@ -892,7 +893,8 @@ fn player_hand(
     mut game: ResMut<Game>,
     keys: Res<ButtonInput<KeyCode>>,
     buttons: Res<ButtonInput<MouseButton>>,
-    window: Single<&Window, With<PrimaryWindow>>,
+    // A capture has none.
+    window: Option<Single<&Window, With<PrimaryWindow>>>,
     camera: Single<(&Camera, &GlobalTransform)>,
     mut last_click: Local<Option<(f64, Vec2)>>,
     mut last_hand: Local<Option<bevy::math::Vec3>>,
@@ -936,7 +938,15 @@ fn player_hand(
         return;
     }
     let (camera_view, camera_transform) = *camera;
-    let Some(cursor) = window.cursor_position() else {
+    // A demonstration moves the hand as its recording did.
+    let shown = world.hand_demo.as_ref().map(HandDemo::frame);
+    let cursor = match shown {
+        Some(frame) => camera_view
+            .logical_viewport_size()
+            .map(|size| frame.mouse * size),
+        None => window.and_then(|window| window.cursor_position()),
+    };
+    let Some(cursor) = cursor else {
         return;
     };
     let ground = camera_view
@@ -950,8 +960,13 @@ fn player_hand(
     } else {
         *hand.2 = Visibility::Hidden;
     }
+    let pressed = shown.map_or(buttons.pressed(MouseButton::Left), |frame| frame.held);
     if let Some(rig) = &mut hand.3 {
-        rig.doing = Doing::Hand(grasp(world, buttons.pressed(MouseButton::Left)));
+        rig.doing = Doing::Hand(grasp(world, pressed));
+    }
+    // The player only watches one.
+    if shown.is_some() {
+        return;
     }
     if keys.just_pressed(KeyCode::KeyL) {
         world.toggle_leash();

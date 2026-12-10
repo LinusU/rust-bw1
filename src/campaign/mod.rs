@@ -3,6 +3,7 @@
 pub mod autoplay;
 pub mod creature;
 pub mod effects;
+mod hand_demo;
 pub mod host;
 pub mod map;
 pub mod runner;
