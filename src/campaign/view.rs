@@ -1235,18 +1235,6 @@ fn display_text(text: &str) -> String {
     out.trim().to_owned()
 }
 
-fn speaker_name(narrator: &str) -> String {
-    let name = narrator
-        .trim_start_matches("HELP_TEXT_NARRATOR_")
-        .replace('_', " ")
-        .to_lowercase();
-    let mut chars = name.chars();
-    chars
-        .next()
-        .map(|first| first.to_uppercase().chain(chars).collect())
-        .unwrap_or_default()
-}
-
 /// Lays out the texts scripts draw on the screen, such as the credits,
 /// in the frames the scripts give them.
 fn draw_captions(
