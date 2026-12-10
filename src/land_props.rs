@@ -1,4 +1,5 @@
 mod animals;
+mod creatures;
 mod decor;
 mod footprints;
 mod script_models;
@@ -6,6 +7,7 @@ mod special_statics;
 mod villagers;
 
 pub(crate) use animals::AnimalAnimationPlugin;
+pub use creatures::{CreatureActivity, CreatureAnimationPlugin};
 pub use footprints::{Footprint, FootprintPlugin, Ground};
 pub use script_models::{Look, ModelAssets, ModelLibrary};
 pub use villagers::{AnimationMode, VillagerAnimationPlugin, VillagerPlayback};

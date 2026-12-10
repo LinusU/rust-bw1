@@ -5,13 +5,16 @@ use std::{
     collections::{BTreeMap, HashMap},
     fs, io,
     path::{Path, PathBuf},
+    sync::Arc,
 };
 
 use bevy::{mesh::skinning::SkinnedMeshInverseBindposes, prelude::*};
 
 use super::{
     ABODE_TABLE, FEATURE_TABLE, Footprint, MOBILE_STATIC_TABLE, MeshDirectory, Model, Pack,
-    TREE_TABLE, animals, invalid, parse_mesh, read_rgba4444, read_texture, record_name, section,
+    TREE_TABLE, animals,
+    creatures::{self, CreatureClips},
+    invalid, parse_mesh, read_rgba4444, read_texture, record_name, section,
     special_statics::unpack_model,
     villagers::{self, RenderPart, Rig, WalkClip},
     word,
@@ -83,6 +86,11 @@ struct Loaded {
     mesh: usize,
     walk: Option<WalkClip>,
     footprint: Option<Footprint>,
+    /// A creature's clips, and its inverse bind poses if its mesh needs them.
+    creature: Option<(
+        Arc<CreatureClips>,
+        Option<Handle<SkinnedMeshInverseBindposes>>,
+    )>,
 }
 
 /// Loads original models on first use and spawns them.
@@ -163,6 +171,15 @@ impl ModelLibrary {
                     ]))
             })
             .clone();
+        if let Some((clips, own)) = &loaded.creature {
+            return Some(creatures::spawn(
+                commands,
+                transform,
+                clips.clone(),
+                (rig, &loaded.parts),
+                own.clone().unwrap_or(binds),
+            ));
+        }
         Some(match loaded.walk {
             Some(walk) => villagers::spawn(
                 commands,
@@ -250,8 +267,30 @@ impl ModelLibrary {
                 let (_, file) = CREATURE_MESHES
                     .get(index)
                     .ok_or_else(|| invalid("unknown creature type"))?;
-                let (model, skins) = standalone(&format!("CreatureMesh/{file}"))?;
-                return Ok(self.upload(model, &skins, assets, usize::MAX, None));
+                let bytes = fs::read(self.install.join("Data/CreatureMesh").join(file))?;
+                let skins = embedded_skins(&bytes)?;
+                let model = parse_mesh(&bytes, false, true)?;
+                let binds = model.inverse_binds.clone().map(|binds| {
+                    assets
+                        .inverse_binds
+                        .add(SkinnedMeshInverseBindposes::from(binds))
+                });
+                let clips = model
+                    .rig
+                    .as_ref()
+                    .ok_or_else(|| invalid("creature without a skeleton"))
+                    .and_then(|rig| CreatureClips::read(&self.install, index, rig));
+                return Ok(match clips {
+                    Ok(clips) => Loaded {
+                        creature: Some((Arc::new(clips), binds)),
+                        ..self.upload(model, &skins, assets, usize::MAX, None)
+                    },
+                    Err(error) => {
+                        eprintln!("{file} stands still: {error}");
+                        let model = parse_mesh(&bytes, false, false)?;
+                        self.upload(model, &skins, assets, usize::MAX, None)
+                    }
+                });
             }
             Look::Hand | Look::Reward | Look::Vortex => {
                 let (model, skins) = standalone(match look {
@@ -375,6 +414,7 @@ impl ModelLibrary {
             .footprint
             .map(|footprint| footprint.upload(assets.images, assets.materials));
         Loaded {
+            creature: None,
             footprint,
             parts,
             walk: walk.filter(|_| model.rig.is_some()),

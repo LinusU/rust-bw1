@@ -20,13 +20,14 @@ use bevy::{
 
 use super::{
     runner::{Campaign, land_script},
-    world::{ObjectType, World as ScriptWorld},
+    world::{FIGHT_HEALTH, INTERACTION, ObjectType, World as ScriptWorld, fight},
 };
 use crate::{
     land_environment::{LandEnvironmentPlugin, LandSurface, SceneClock},
     land_props::{
-        AnimalAnimationPlugin, FootprintPlugin, Ground, LandProps, Look, ModelAssets, ModelLibrary,
-        PropOrigin, VillagerAnimationPlugin, VillagerPlayback,
+        AnimalAnimationPlugin, CreatureActivity, CreatureAnimationPlugin, FootprintPlugin, Ground,
+        LandProps, Look, ModelAssets, ModelLibrary, PropOrigin, VillagerAnimationPlugin,
+        VillagerPlayback,
     },
     land_view::{spawn_terrain, world_position},
     land_villages::VillagerMotion,
@@ -187,6 +188,7 @@ pub fn run(
             VillagerAnimationPlugin,
             AnimalAnimationPlugin,
             FootprintPlugin,
+            CreatureAnimationPlugin,
         ))
         .add_systems(Startup, (setup_view, setup_ui, load_land).chain())
         .add_systems(
@@ -199,6 +201,7 @@ pub fn run(
                 save_and_load,
                 advance_scripts,
                 sync_objects,
+                drive_creatures,
                 sync_camera,
                 temple_view,
                 effect_view::draw_effects,
@@ -1090,6 +1093,53 @@ fn sync_objects(
             commands.entity(entity).insert(VillagerMotion::Idle);
         }
         visuals.by_object.insert(object.id, entity);
+    }
+}
+
+/// Tells each creature's body what the creature is doing.
+fn drive_creatures(
+    game: Res<Game>,
+    mut creatures: Query<(&ScriptLink, &mut CreatureActivity)>,
+    mut health: Local<std::collections::HashMap<u32, (f32, f64)>>,
+) {
+    let world = game.campaign.world();
+    for (link, mut activity) in &mut creatures {
+        let Some(object) = world.get(link.id) else {
+            continue;
+        };
+        // A blow that lands shows for a moment.
+        let strength = object.properties.get(&FIGHT_HEALTH).copied().unwrap_or(1.0);
+        let (last, hit_until) = health.entry(link.id).or_insert((strength, 0.0));
+        if strength < *last - 0.02 {
+            *hit_until = world.time + 0.8;
+        }
+        *last = strength;
+        let stroke = object
+            .properties
+            .get(&INTERACTION)
+            .copied()
+            .filter(|_| world.hand.locked == Some(link.id))
+            .unwrap_or(0.0);
+        let wanted = if let Some(motion) = &object.motion {
+            CreatureActivity::Move(motion.speed)
+        } else if world.is_fighting(link.id) {
+            match world.fight_action(link.id) {
+                fight::STRIKE => CreatureActivity::Strike,
+                fight::BLOCK => CreatureActivity::Block,
+                fight::DODGE => CreatureActivity::Dodge,
+                _ if world.time < *hit_until => CreatureActivity::Hit,
+                _ => CreatureActivity::Stance,
+            }
+        } else if stroke > 0.0 {
+            CreatureActivity::Stroked
+        } else if stroke < 0.0 {
+            CreatureActivity::Slapped
+        } else {
+            CreatureActivity::Stand
+        };
+        if *activity != wanted {
+            *activity = wanted;
+        }
     }
 }
 

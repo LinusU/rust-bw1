@@ -120,6 +120,8 @@ pub(super) struct Rig {
     parents: Vec<Option<usize>>,
     bind_hip_height: f32,
     bind_lengths: Vec<f32>,
+    /// Each joint's rotation and place relative to its parent in the model.
+    binds: Vec<(Mat3, Vec3)>,
 }
 
 impl Rig {
@@ -130,6 +132,7 @@ impl Rig {
         }
         let mut parents = Vec::new();
         let mut bind_lengths = Vec::new();
+        let mut binds = Vec::new();
         for (index, bone) in bones.chunks_exact(60).enumerate() {
             let parent = word(bone, 0)?;
             match parent {
@@ -137,13 +140,25 @@ impl Rig {
                 parent if parent < index => parents.push(Some(parent)),
                 _ => return Err(invalid("L3D joint parent must precede its child")),
             }
-            bind_lengths
-                .push(Vec3::new(float(bone, 48)?, float(bone, 52)?, float(bone, 56)?).length());
+            let vector = |at| -> io::Result<Vec3> {
+                Ok(Vec3::new(
+                    float(bone, at)?,
+                    float(bone, at + 4)?,
+                    float(bone, at + 8)?,
+                ))
+            };
+            let translation = vector(48)?;
+            bind_lengths.push(translation.length());
+            binds.push((
+                Mat3::from_cols(vector(12)?, vector(24)?, vector(36)?),
+                translation,
+            ));
         }
         Ok(Self {
             parents,
             bind_hip_height: float(bones, 52)?,
             bind_lengths,
+            binds,
         })
     }
 
@@ -157,6 +172,10 @@ impl Rig {
             matrices.push(global);
         }
         Ok(matrices)
+    }
+
+    pub(super) fn binds(&self) -> &[(Mat3, Vec3)] {
+        &self.binds
     }
 
     pub fn len(&self) -> usize {
@@ -290,6 +309,12 @@ impl JointPose {
         let y = vector(12)?;
         let z = vector(24)?;
         let translation = vector(36)?;
+        Ok(Self::new(Mat3::from_cols(x, y, z), translation))
+    }
+
+    /// A joint's pose from its rotation and place in the model's own axes.
+    pub(super) fn new(model: Mat3, translation: Vec3) -> Self {
+        let (x, y, z) = (model.x_axis, model.y_axis, model.z_axis);
         // Reflect both the input and output axes to match the viewer's Z convention.
         let rotation = Mat3::from_cols(
             Vec3::new(x.x, x.y, -x.z),
@@ -301,11 +326,11 @@ impl JointPose {
         let mirror = rotation.determinant().signum();
         let proper_rotation =
             Mat3::from_cols(rotation.x_axis * mirror, rotation.y_axis, rotation.z_axis);
-        Ok(Self {
+        Self {
             rotation: Quat::from_mat3(&proper_rotation).normalize(),
             mirror,
             translation: Vec3::new(translation.x, translation.y, -translation.z),
-        })
+        }
     }
 
     pub(super) fn interpolate(self, other: Self, t: f32, rig_scale: f32) -> Transform {
@@ -321,6 +346,10 @@ pub(super) struct Clip {
 }
 
 impl Clip {
+    pub(super) fn new(seconds: f32, frames: Vec<Vec<JointPose>>) -> Self {
+        Self { seconds, frames }
+    }
+
     pub(super) fn read(pack: &Pack<'_>, index: usize, name: &[u8]) -> io::Result<Self> {
         let body = pack.get(b"Body")?;
         if body.get(..4) != Some(b"MKJC") || index >= word(body, 4)? {
