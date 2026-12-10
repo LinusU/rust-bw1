@@ -214,6 +214,32 @@ impl Vm {
         Some(self.spawn(index, Vec::new(), None))
     }
 
+    /// Starts the named script at its first synchronous call to `callee`,
+    /// skipping what comes before. Used to begin the campaign at a later
+    /// land.
+    pub fn start_at_call(&mut self, name: &str, callee: &str) -> Option<TaskId> {
+        let index = self.program.scripts.iter().position(|s| s.name == name)?;
+        let callee = self.program.scripts.iter().find(|s| s.name == callee)?.id;
+        let entry = self.program.scripts[index].entry as usize;
+        let end = self
+            .program
+            .scripts
+            .iter()
+            .map(|s| s.entry as usize)
+            .filter(|start| *start > entry)
+            .min()
+            .unwrap_or(self.program.code.len());
+        let call = (entry..end).find(|&ip| {
+            let instruction = self.program.code[ip];
+            instruction.opcode == Opcode::Call && instruction.data == callee
+        })?;
+        let id = self.spawn(index, Vec::new(), None);
+        if let Some(task) = self.tasks.iter_mut().find(|task| task.id == id) {
+            task.ip = call as u32;
+        }
+        Some(id)
+    }
+
     pub fn global(&self, name: &str) -> Option<Value> {
         let index = self.program.globals.iter().position(|g| g == name)?;
         self.globals.get(index + 1).copied()
@@ -1031,6 +1057,47 @@ mod tests {
         let mut host = Recorder::default();
         vm.tick(&mut host, 0.1);
         assert_eq!(vm.global("G"), Some(Value::Float(-1.0)));
+    }
+
+    #[test]
+    fn starts_a_script_at_a_later_call() {
+        let bytes = Builder {
+            globals: vec!["G"],
+            code: vec![
+                // Main: run script First; run script Second
+                /* 0 */
+                [CALL, 0, INT, 2, 0],
+                /* 1 */ [CALL, 0, INT, 3, 0],
+                /* 2 */ [END, 0, 0, 0, 0],
+                // First: G = 1
+                /* 3 */
+                [PUSH, 0, FLOAT, f(1.0), 0],
+                /* 4 */ [POP, 1, FLOAT, 1, 0],
+                /* 5 */ [END, 0, 0, 0, 0],
+                // Second: G = G + 2
+                /* 6 */
+                [PUSH, 1, FLOAT, 1, 0],
+                /* 7 */ [PUSH, 0, FLOAT, f(2.0), 0],
+                /* 8 */ [4, 0, FLOAT, 0, 0],
+                /* 9 */ [POP, 1, FLOAT, 1, 0],
+                /* 10 */ [END, 0, 0, 0, 0],
+            ],
+            scripts: vec![
+                ("Main", "main.txt", vec![], 0, 0),
+                ("First", "main.txt", vec![], 3, 0),
+                ("Second", "main.txt", vec![], 6, 0),
+            ],
+            auto_start: vec![],
+            data: b"main.txt\0".to_vec(),
+        }
+        .build();
+        let mut vm = Vm::new(Arc::new(Chl::parse(&bytes).unwrap()));
+        let mut host = Recorder::default();
+        assert!(vm.start_at_call("Main", "Second").is_some());
+        for _ in 0..3 {
+            vm.tick(&mut host, 0.1);
+        }
+        assert_eq!(vm.global("G"), Some(Value::Float(2.0)));
     }
 
     #[test]
