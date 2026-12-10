@@ -222,7 +222,22 @@ pub enum Look {
         stretch: f32,
     },
     /// A model, named in `Data/AllMeshes.h` or by file.
-    Mesh { name: String },
+    Mesh {
+        name: String,
+        /// Added as light rather than laid over what is behind.
+        additive: bool,
+        /// How fast its texture slides, in textures per second.
+        slide: Vec2,
+    },
+    /// A ribbon through a line of points, its texture one frame of a
+    /// sheet repeated `tiles` times along it.
+    Chain {
+        texture: String,
+        /// The width and height of one frame, in sheet widths.
+        frame: Vec2,
+        tiles: f32,
+        additive: bool,
+    },
     /// A glow laid on the land.
     LightMap { texture: String, pitch: u32 },
     /// Nothing drawn.
@@ -265,12 +280,31 @@ fn creator(class: &Class) -> Creator {
                 .filter(|name| *name != "MSH_INVALID")
                 .or(class.text("MeshFileName"))
             {
-                Some(name) => Look::Mesh {
-                    name: name.to_owned(),
-                },
+                Some(name) => {
+                    let rate = class.number("FrameRate", 0.0) / 10.0;
+                    let slides = |axis| if class.flag(axis) { rate } else { 0.0 };
+                    Look::Mesh {
+                        name: name.to_owned(),
+                        additive: class.flag("UseAdditiveAlpha"),
+                        slide: Vec2::new(slides("SlideU"), slides("SlideV")),
+                    }
+                }
                 None => Look::None,
             }
         }
+        "ParticleChainCreator" => match texture {
+            Some(texture) => Look::Chain {
+                texture,
+                // Lightning's files leave the frame's size out.
+                frame: Vec2::new(
+                    class.number("FrameWidth", 16.0),
+                    class.number("FrameHeight", 64.0),
+                ) / CHAIN_SHEET,
+                tiles: class.number("NumTexturesForWholeChain", 1.0).max(1.0),
+                additive: class.flag("UseAdditiveAlpha"),
+            },
+            None => Look::None,
+        },
         "ParticleLightMapCreator" => match texture {
             Some(texture) => Look::LightMap {
                 texture,
@@ -363,6 +397,14 @@ enum Rule {
         speed: f32,
         creator: usize,
         next: Vec<usize>,
+        /// Only once the parent is down, as flames where a fireball lands.
+        landed: bool,
+    },
+    /// Atoms circling the edge of the spell's reach, over the land.
+    Ring {
+        count: usize,
+        creator: usize,
+        next: Vec<usize>,
     },
     /// Sparkles that flare up and die on the target, `max` at a time.
     Glints {
@@ -409,6 +451,49 @@ enum Rule {
         delay: f32,
     },
     Follow,
+    /// Throws an atom from where the spell is cast at its target.
+    Throw {
+        creator: usize,
+        next: Vec<usize>,
+    },
+    /// Atoms strung out behind the parent as it moves.
+    Trail {
+        creator: usize,
+        atoms: usize,
+        length: f32,
+        tail_scale: f32,
+    },
+    /// Forked lightning from the caster to places around the target.
+    Bolts {
+        creator: usize,
+        reach: f32,
+        count: usize,
+        joints: usize,
+        scale: f32,
+    },
+    /// Wavering beams from the caster to the target.
+    Beam {
+        creator: usize,
+        beams: usize,
+        joints: usize,
+        wander: f32,
+        speed: f32,
+        width: f32,
+    },
+    /// Atoms circle their parent over a sphere around it.
+    Orbit {
+        radius: FloatSource,
+        theta: f32,
+        phi: f32,
+    },
+    /// A patch of surface carried by its parent.
+    Patch {
+        size: FloatSource,
+    },
+    /// How strongly a collection shows.
+    Strength {
+        alpha: f32,
+    },
     /// Atoms come to rest on the land.
     Collide,
     Wind {
@@ -582,6 +667,9 @@ fn compile(file: &EffectFile) -> EffectKind {
                     speed: n("Speed", 0.0),
                     creator: creator_of(class, "PCreator"),
                     next: next(class),
+                    landed: class
+                        .text("EmitConditionOfParent")
+                        .is_some_and(|name| name.starts_with("EventConditionAtomBelowHeight")),
                 }
             }
             "ER_GlintsOnTarget" | "ER_EmitFromParentAtom" | "ER_BurstFromParentAtom" => {
@@ -649,6 +737,49 @@ fn compile(file: &EffectFile) -> EffectKind {
                 delay: n("Delay", 0.0),
             },
             "UR_FollowParent" | "FollowOrigin" => Rule::Follow,
+            "CreateWithInitialDirection" => Rule::Throw {
+                creator: creator_of(class, "PCreator"),
+                next: next(class),
+            },
+            "UR_SphereSurfaceTracer" => Rule::Orbit {
+                radius: float_source(class.text("ScaleSphereRadius"))
+                    .unwrap_or(FloatSource::Const(n("SphereRadius", 1.0))),
+                theta: n("ThetaSpeed", 1.0),
+                phi: n("PhiSpeed", 1.0),
+            },
+            "UR_VapourEndEffect" => Rule::Patch {
+                size: float_source(class.text("ScaleFactor")).unwrap_or(FloatSource::Const(1.0)),
+            },
+            // The original shows a shield's strength here.
+            "SetCollectionAlpha" => Rule::Strength {
+                alpha: SHIELD_ALPHA,
+            },
+            "UR_AtomsAtEPTarget" => Rule::Ring {
+                count: n("NumExtraPoints", 0.0).clamp(0.0, 31.0) as usize + 1,
+                creator: creator_of(class, "PCreator"),
+                next: next(class),
+            },
+            "UR_Trail" => Rule::Trail {
+                creator: creator_of(class, "PCreator"),
+                atoms: n("NumAtoms", 1.0).clamp(1.0, 64.0) as usize,
+                length: n("MaxTrailLength", 1.0),
+                tail_scale: 1.0 - n("FadeTailScale", 0.0).clamp(0.0, 1.0),
+            },
+            "UR_Lightning" => Rule::Bolts {
+                creator: creator_of(class, "PCreator"),
+                reach: float_source(class.text("SearchRadius")).map_or(20.0, |s| s.value(1.0)),
+                count: n("MaxLightningObjectsAtOnce", 1.0).clamp(1.0, 8.0) as usize,
+                joints: n("MaxJointsPerFork", 10.0).clamp(2.0, 32.0) as usize,
+                scale: n("ForkScale", 1.0),
+            },
+            "UR_SimpleBeam" => Rule::Beam {
+                creator: creator_of(class, "PCreator"),
+                beams: n("NumBeams", 1.0).clamp(1.0, 8.0) as usize,
+                joints: n("MaxJointsPerFork", 20.0).clamp(2.0, 32.0) as usize,
+                wander: n("RandomFrac", 1.0),
+                speed: n("WiggleSpeed", 1.0),
+                width: n("ForkScaleMax", 1.0),
+            },
             "LandscapeCollide" => Rule::Collide,
             "UR_GustyWind" => Rule::Wind {
                 speed: n("WindSpeed", 0.0),
@@ -660,9 +791,7 @@ fn compile(file: &EffectFile) -> EffectKind {
             // Rules that make the effect's first atoms in their own way:
             // on an object, toward a target, from the hand. Here they all
             // make one atom where the effect is.
-            _ if class.props.contains_key("NextGroups")
-                || matches!(class.kind.as_str(), "UR_Trail") =>
-            {
+            _ if class.props.contains_key("NextGroups") => {
                 // Sprinkles fall from the hand, above where they are cast.
                 let lift = if class.kind == "UR_HandSprinkle" {
                     HAND_HEIGHT
@@ -744,6 +873,10 @@ struct Atom {
     fade_from: Option<f32>,
     frame: f32,
     removed: bool,
+    /// Thrown and not yet landed.
+    flying: bool,
+    /// Which way its surface faces, if it has one.
+    facing: Option<Vec3>,
 }
 
 #[derive(Clone, Debug)]
@@ -758,7 +891,16 @@ struct Collection {
     emitted: HashMap<usize, i32>,
     created: bool,
     removed: bool,
+    /// Where the parent has been, newest first, for trails.
+    path: Vec<Vec3>,
 }
+
+/// How fast a ring of atoms goes round, in radians per second.
+const RING_SPEED: f32 = 1.5;
+/// Turns that scatter points evenly around a sphere.
+const GOLDEN_ANGLE: f32 = 2.399_963;
+/// Spreads seeds that differ little.
+const MIX: u64 = 0x9E37_79B9_7F4A_7C15;
 
 /// A small random generator, so effects need no outside crate.
 #[derive(Clone, Debug)]
@@ -791,6 +933,19 @@ impl Random {
 const GLINT_REACH: f32 = 1.5;
 /// How high above the land the hand casts from, in game units.
 const HAND_HEIGHT: f32 = 12.0;
+/// How strongly a shield's surface shows.
+const SHIELD_ALPHA: f32 = 0.7;
+/// The width of the sheets chain textures are columns of, in texels.
+const CHAIN_SHEET: f32 = 256.0;
+/// How fast a thrown spell crosses the ground, and its least flight time.
+const THROW_SPEED: f32 = 70.0;
+const THROW_SECONDS: f32 = 0.8;
+/// How often lightning takes a new shape, per second.
+const BOLT_RATE: f32 = 12.0;
+/// How long a closing beam takes to fade, in seconds.
+const BEAM_FADE: f32 = 1.0;
+/// How far up a beam with nowhere to come from reaches.
+const BEAM_HEIGHT: f32 = 60.0;
 /// How fast a burst of sparkles leaves its object.
 const BURST_SPEED: f32 = 8.0;
 
@@ -798,12 +953,28 @@ const BURST_SPEED: f32 = 8.0;
 pub struct Effect {
     kind: Arc<EffectKind>,
     pub origin: Vec3,
-    magnitude: f32,
+    /// Where it is cast from, if not on the spot.
+    pub source: Option<Vec3>,
+    seed: u64,
+    /// How strong or wide the spell is.
+    pub magnitude: f32,
     age: f32,
     closed: Option<f32>,
     collections: Vec<Collection>,
     next_atom: u64,
     random: Random,
+}
+
+/// A ribbon an effect asks to be drawn this frame, in game coordinates.
+pub struct Chain<'a> {
+    pub look: &'a Look,
+    pub points: Vec<Vec3>,
+    pub width: f32,
+    pub color: [f32; 4],
+    /// How far its texture has slid along it, in repeats.
+    pub scroll: f32,
+    /// Which of the sheet's frames side by side it shows.
+    pub variant: u32,
 }
 
 /// One thing an effect asks to be drawn this frame, in game coordinates.
@@ -815,6 +986,7 @@ pub struct Draw<'a> {
     pub size: f32,
     pub color: [f32; 4],
     pub frame: u32,
+    pub facing: Option<Vec3>,
 }
 
 fn ramp(age: f32, t0: f32, t1: f32, from: f32, to: f32) -> f32 {
@@ -834,12 +1006,14 @@ impl Effect {
         Self {
             kind,
             origin,
+            source: None,
+            seed,
             magnitude: 1.0,
             age: 0.0,
             closed: None,
             collections,
             next_atom: 1,
-            random: Random(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1),
+            random: Random(seed.wrapping_mul(MIX) | 1),
         }
     }
 
@@ -856,7 +1030,9 @@ impl Effect {
     pub fn finished(&self) -> bool {
         match self.closed {
             // Invisible anchor atoms may outlive what they carried.
-            Some(at) => self.draws().next().is_none() || self.age - at > 20.0,
+            Some(at) => {
+                (self.draws().next().is_none() && self.age - at > BEAM_FADE) || self.age - at > 20.0
+            }
             None => self.kind.max_age > 0.0 && self.age > self.kind.max_age,
         }
     }
@@ -902,6 +1078,8 @@ impl Effect {
             fade_from: None,
             frame,
             removed: false,
+            flying: false,
+            facing: None,
         }
     }
 
@@ -916,6 +1094,24 @@ impl Effect {
             .map(|a| a.position)
     }
 
+    fn is_flying(&self, atom: Option<u64>) -> bool {
+        atom.is_some_and(|id| {
+            self.collections
+                .iter()
+                .flat_map(|c| &c.atoms)
+                .any(|a| a.id == id && a.flying)
+        })
+    }
+
+    fn facing_of(&self, atom: Option<u64>) -> Option<Vec3> {
+        let id = atom?;
+        self.collections
+            .iter()
+            .flat_map(|c| &c.atoms)
+            .find(|a| a.id == id)
+            .and_then(|a| a.facing)
+    }
+
     /// Advances the effect by `seconds`. `ground` gives the land's height.
     pub fn update(&mut self, seconds: f32, ground: &dyn Fn(f32, f32) -> f32) {
         self.age += seconds;
@@ -928,6 +1124,7 @@ impl Effect {
                 continue;
             }
             let parent_position = self.position_of(self.collections[index].parent);
+            let parent_facing = self.facing_of(self.collections[index].parent);
             let first = !self.collections[index].created;
             self.collections[index].created = true;
             self.collections[index].age += seconds;
@@ -951,6 +1148,78 @@ impl Effect {
                         atom.offset = *offset;
                         new_collections.extend(next.iter().map(|g| (*g, atom.id)));
                         self.collections[index].atoms.push(atom);
+                    }
+                    Rule::Throw { creator, next } if first && applies => {
+                        let at = self.source.unwrap_or(self.origin);
+                        let mut atom = self.atom(*creator, at, Vec3::ZERO, 1.0);
+                        if let Some(from) = self.source {
+                            // The arc that comes down on the target.
+                            let gravity = kind.gravity(group);
+                            let span = self.origin - from;
+                            let time = (span.length() / THROW_SPEED).max(THROW_SECONDS);
+                            atom.velocity = span / time + Vec3::Y * gravity * time * 0.5;
+                            atom.flying = true;
+                        }
+                        new_collections.extend(next.iter().map(|g| (*g, atom.id)));
+                        self.collections[index].atoms.push(atom);
+                    }
+                    Rule::Trail {
+                        creator,
+                        atoms,
+                        length,
+                        tail_scale,
+                    } if applies => {
+                        let Some(head) = parent_position else {
+                            self.collections[index].atoms.clear();
+                            continue;
+                        };
+                        while self.collections[index].atoms.len() < *atoms {
+                            let atom = self.atom(*creator, head, Vec3::ZERO, 1.0);
+                            self.collections[index].atoms.push(atom);
+                        }
+                        let collection = &mut self.collections[index];
+                        collection.path.insert(0, head);
+                        let spacing = length / *atoms as f32;
+                        let path = &mut collection.path;
+                        let mut walked = 0.0;
+                        let mut end = 1;
+                        while end < path.len() && walked < *length {
+                            walked += path[end].distance(path[end - 1]);
+                            end += 1;
+                        }
+                        path.truncate(end);
+                        for (i, atom) in collection.atoms.iter_mut().enumerate() {
+                            let back = spacing * (i + 1) as f32;
+                            atom.position = along(path, back);
+                            let share = back / length.max(0.01);
+                            atom.scale = 1.0 + (tail_scale - 1.0) * share;
+                            // Nothing shows until the parent has moved away.
+                            atom.alpha = if back > walked { 0.0 } else { 1.0 - share };
+                        }
+                    }
+                    Rule::Ring {
+                        count,
+                        creator,
+                        next,
+                    } if applies => {
+                        let centre = parent_position.unwrap_or(self.origin);
+                        if first {
+                            for _ in 0..*count {
+                                let atom = self.atom(*creator, centre, Vec3::ZERO, 1.0);
+                                new_collections.extend(next.iter().map(|g| (*g, atom.id)));
+                                self.collections[index].atoms.push(atom);
+                            }
+                        }
+                        let radius = self.magnitude;
+                        for (i, atom) in self.collections[index].atoms.iter_mut().enumerate() {
+                            let angle = i as f32 / *count as f32 * std::f32::consts::TAU
+                                + self.age * RING_SPEED;
+                            let (x, z) = (
+                                centre.x + angle.cos() * radius,
+                                centre.z + angle.sin() * radius,
+                            );
+                            atom.position = Vec3::new(x, ground(x, z) + 1.0, z);
+                        }
                     }
                     Rule::Sphere {
                         count,
@@ -1041,7 +1310,11 @@ impl Effect {
                         speed,
                         creator,
                         next,
+                        landed,
                     } if applies => {
+                        if *landed && self.is_flying(self.collections[index].parent) {
+                            continue;
+                        }
                         let Some(centre) = parent_position else {
                             continue;
                         };
@@ -1139,11 +1412,18 @@ impl Effect {
                     } if applies => {
                         for atom in &mut collection.atoms {
                             atom.velocity.y -= gravity * seconds;
-                            atom.velocity *= (1.0 - damping * seconds).max(0.0);
-                            atom.velocity = atom.velocity.clamp_length_max(max_speed);
+                            // A thrown atom keeps to its arc until it lands.
+                            if !atom.flying {
+                                atom.velocity *= (1.0 - damping * seconds).max(0.0);
+                                atom.velocity = atom.velocity.clamp_length_max(max_speed);
+                            }
                             if floor {
                                 let land = ground(atom.position.x, atom.position.z);
                                 if atom.position.y < land {
+                                    if atom.flying {
+                                        atom.flying = false;
+                                        atom.velocity *= 0.25;
+                                    }
                                     atom.position.y = land;
                                     atom.velocity.y = atom.velocity.y.abs() * 0.1;
                                 }
@@ -1158,6 +1438,34 @@ impl Effect {
                     Rule::FadeAlpha { from, to, t0, t1 } if applies => {
                         for atom in &mut collection.atoms {
                             atom.alpha = ramp(atom.age, t0, t1, from, to);
+                        }
+                    }
+                    Rule::Strength { alpha } if applies => collection.alpha = alpha,
+                    Rule::Orbit { radius, theta, phi } if applies => {
+                        let centre = parent_position.unwrap_or(self.origin);
+                        let radius = radius.value(self.magnitude);
+                        let count = collection.atoms.len().max(1) as f32;
+                        for (i, atom) in collection.atoms.iter_mut().enumerate() {
+                            // Spread evenly from pole to pole, then circling.
+                            let share = (i as f32 + 0.5) / count;
+                            let around = i as f32 * GOLDEN_ANGLE + self.age * theta;
+                            let tilt = (1.0 - 2.0 * share).acos() + (self.age * phi).sin() * 0.3;
+                            let out = Vec3::new(
+                                tilt.sin() * around.cos(),
+                                tilt.cos(),
+                                tilt.sin() * around.sin(),
+                            );
+                            atom.position = centre + out * radius;
+                            atom.velocity = Vec3::ZERO;
+                            atom.facing = Some(out);
+                        }
+                    }
+                    Rule::Patch { size } if applies => {
+                        let size = size.value(self.magnitude);
+                        for atom in &mut collection.atoms {
+                            atom.position = parent_position.unwrap_or(self.origin);
+                            atom.facing = parent_facing;
+                            atom.scale = size;
                         }
                     }
                     Rule::FadeCollection {
@@ -1266,12 +1574,119 @@ impl Effect {
         self.collections.retain(|c| !c.removed);
     }
 
+    /// The ribbons to draw now: lightning and beams.
+    pub fn chains(&self, ground: &dyn Fn(f32, f32) -> f32) -> Vec<Chain<'_>> {
+        let mut chains = Vec::new();
+        let closed_for = self.closed.map(|at| self.age - at);
+        for collection in &self.collections {
+            for entry in &self.kind.rules {
+                if entry.group != collection.group || !self.holds(entry.condition, collection) {
+                    continue;
+                }
+                match entry.rule {
+                    Rule::Bolts {
+                        creator,
+                        reach,
+                        count,
+                        joints,
+                        scale,
+                    } if closed_for.is_none() => {
+                        let Some(made) = self.kind.creators.get(creator) else {
+                            continue;
+                        };
+                        let from = self.source.unwrap_or(self.origin + Vec3::Y * BEAM_HEIGHT);
+                        let beat = (self.age * BOLT_RATE) as u64;
+                        let mut random = Random((self.seed ^ beat << 20).wrapping_mul(MIX) | 1);
+                        for bolt in 0..count {
+                            // The first strikes the target itself.
+                            let spread = if bolt == 0 { 0.0 } else { reach * 0.25 };
+                            let angle = random.next() * std::f32::consts::TAU;
+                            let distance = random.next().sqrt() * spread;
+                            let x = self.origin.x + angle.cos() * distance;
+                            let z = self.origin.z + angle.sin() * distance;
+                            let to = Vec3::new(x, ground(x, z), z);
+                            let points = jagged(&mut random, from, to, joints, 0.06);
+                            // A fork leaves part of the way down.
+                            let split = points[points.len() / 2];
+                            let side = random.direction() * from.distance(to) * 0.2;
+                            let fork = jagged(&mut random, split, to + side, joints / 2, 0.08);
+                            chains.push(Chain {
+                                look: &made.look,
+                                points,
+                                width: scale * 0.4,
+                                color: made.color,
+                                scroll: 0.0,
+                                variant: (bolt % 4) as u32,
+                            });
+                            chains.push(Chain {
+                                look: &made.look,
+                                points: fork,
+                                width: scale * 0.2,
+                                color: made.color,
+                                scroll: 0.0,
+                                variant: (bolt % 4) as u32,
+                            });
+                        }
+                    }
+                    Rule::Beam {
+                        creator,
+                        beams,
+                        joints,
+                        wander,
+                        speed,
+                        width,
+                    } => {
+                        let Some(made) = self.kind.creators.get(creator) else {
+                            continue;
+                        };
+                        let alpha = 1.0 - closed_for.unwrap_or(0.0) / BEAM_FADE;
+                        if alpha <= 0.0 {
+                            continue;
+                        }
+                        let (from, to) = match self.source {
+                            Some(from) => (from, self.origin),
+                            None => (self.origin + Vec3::Y * BEAM_HEIGHT, self.origin),
+                        };
+                        let along = (to - from).normalize_or(Vec3::Y);
+                        let side = along.any_orthonormal_vector();
+                        let up = along.cross(side);
+                        let mut color = made.color;
+                        // Beam files give a faint alpha the original adds up.
+                        color[3] = alpha;
+                        for beam in 0..beams {
+                            let turn = beam as f32 / beams as f32 * std::f32::consts::TAU;
+                            let points = (0..=joints)
+                                .map(|joint| {
+                                    let t = joint as f32 / joints as f32;
+                                    let phase = turn + t * 9.0 + self.age * speed;
+                                    let swell = (t * std::f32::consts::PI).sin() * wander;
+                                    from.lerp(to, t)
+                                        + (side * phase.cos() + up * phase.sin()) * swell
+                                })
+                                .collect();
+                            chains.push(Chain {
+                                look: &made.look,
+                                points,
+                                width,
+                                color,
+                                scroll: self.age,
+                                variant: 0,
+                            });
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        chains
+    }
+
     /// What to draw now.
     pub fn draws(&self) -> impl Iterator<Item = Draw<'_>> {
         self.collections.iter().flat_map(move |collection| {
             collection.atoms.iter().filter_map(move |atom| {
                 let creator = self.kind.creators.get(atom.creator)?;
-                if matches!(creator.look, Look::None) {
+                if matches!(creator.look, Look::None | Look::Chain { .. }) {
                     return None;
                 }
                 let mut color = creator.color;
@@ -1283,10 +1698,51 @@ impl Effect {
                     size: atom.base_scale * atom.scale,
                     color,
                     frame: atom.frame as u32,
+                    facing: atom.facing,
                 })
             })
         })
     }
+}
+
+impl EffectKind {
+    /// The fall of the atoms in `group`.
+    fn gravity(&self, group: usize) -> f32 {
+        self.rules
+            .iter()
+            .find_map(|entry| match entry.rule {
+                Rule::Gravity { gravity, .. } if entry.group == group => Some(gravity),
+                _ => None,
+            })
+            .unwrap_or(0.0)
+    }
+}
+
+/// The point `back` units along a path from its first point.
+fn along(path: &[Vec3], back: f32) -> Vec3 {
+    let mut left = back;
+    for pair in path.windows(2) {
+        let step = pair[0].distance(pair[1]);
+        if step >= left && step > 0.0 {
+            return pair[0].lerp(pair[1], left / step);
+        }
+        left -= step;
+    }
+    path.last().copied().unwrap_or_default()
+}
+
+/// A broken line from `from` to `to`, its joints pushed aside by up to
+/// `ragged` of its length.
+fn jagged(random: &mut Random, from: Vec3, to: Vec3, joints: usize, ragged: f32) -> Vec<Vec3> {
+    let joints = joints.max(2);
+    let reach = from.distance(to) * ragged;
+    (0..=joints)
+        .map(|joint| {
+            let t = joint as f32 / joints as f32;
+            let swell = (t * std::f32::consts::PI).sin().max(0.0);
+            from.lerp(to, t) + random.direction() * reach * swell * random.next()
+        })
+        .collect()
 }
 
 impl Collection {
@@ -1297,6 +1753,7 @@ impl Collection {
             atoms: Vec::new(),
             age: 0.0,
             alpha: 1.0,
+            path: Vec::new(),
             owed: HashMap::new(),
             emitted: HashMap::new(),
             created: false,
@@ -1434,6 +1891,7 @@ mod install_tests {
                         Look::Sprite { texture, first, .. } => format!("sprite {texture} {first}"),
                         Look::Mesh { name, .. } => format!("mesh {name}"),
                         Look::LightMap { texture, .. } => format!("light {texture}"),
+                        Look::Chain { texture, .. } => format!("chain {texture}"),
                         Look::None => "none".into(),
                     };
                     format!(

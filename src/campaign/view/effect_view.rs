@@ -20,7 +20,7 @@ use crate::{
     campaign::{effects, world::ObjectType},
     land_props::{Look as ModelLook, ModelAssets, ModelLibrary},
     land_view::world_position,
-    spell_effects::{Draw, Effect, EffectLibrary, Look, read_texture},
+    spell_effects::{Chain, Draw, Effect, EffectLibrary, Look, read_texture},
 };
 
 /// Side of a light map texel on the land, in game units.
@@ -264,9 +264,57 @@ fn add_quad(
                 );
             return;
         }
-        Look::Mesh { .. } | Look::None => return,
+        Look::Mesh { .. } | Look::Chain { .. } | Look::None => return,
     };
     batches.entry(key).or_default().push(corners, uv, color);
+}
+
+/// Adds a ribbon, turned to face the camera, to its batch.
+fn add_chain(chain: &Chain, camera: &GlobalTransform, batches: &mut HashMap<BatchKey, Quads>) {
+    let Look::Chain {
+        texture,
+        frame,
+        tiles,
+        additive,
+    } = chain.look
+    else {
+        return;
+    };
+    let quads = batches
+        .entry(BatchKey {
+            texture: texture.clone(),
+            additive: *additive,
+        })
+        .or_default();
+    let points: Vec<Vec3> = chain
+        .points
+        .iter()
+        .map(|p| world_position(p.to_array()))
+        .collect();
+    let eye = camera.translation();
+    let edge: Vec<Vec3> = (0..points.len())
+        .map(|i| {
+            let along = points[(i + 1).min(points.len() - 1)] - points[i.saturating_sub(1)];
+            along.cross(eye - points[i]).normalize_or_zero() * chain.width * 0.5
+        })
+        .collect();
+    let step = tiles / (points.len() - 1) as f32;
+    // Which of the frames side by side this ribbon shows.
+    let left = chain.variant as f32 * frame.x;
+    for i in 0..points.len() - 1 {
+        // The sheet is not repeated by the sampler, so each segment keeps
+        // within one repeat.
+        let start = (chain.scroll + i as f32 * step).rem_euclid(1.0);
+        let end = (start + step).min(1.0);
+        let corners = [
+            points[i] - edge[i],
+            points[i] + edge[i],
+            points[i + 1] + edge[i + 1],
+            points[i + 1] - edge[i + 1],
+        ];
+        let uv = Rect::new(left, start * frame.y, left + frame.x, end * frame.y);
+        quads.push(corners, uv, chain.color);
+    }
 }
 
 /// The model library's name for an effect file's model: a mesh name from
@@ -287,24 +335,120 @@ fn model_look(names: &mut HashMap<String, ModelLook>, name: &str) -> ModelLook {
     look
 }
 
+/// A model atom to show this frame.
+struct ShownModel {
+    source: Source,
+    id: u64,
+    name: String,
+    position: Vec3,
+    size: f32,
+    facing: Option<Vec3>,
+    tint: Tint,
+}
+
+/// How a model atom's surface differs from its model's.
+#[derive(Component, Clone, Copy, PartialEq)]
+pub(super) struct Tint {
+    alpha: f32,
+    additive: bool,
+    /// How far its texture has slid.
+    slid: Vec2,
+}
+
+impl Tint {
+    fn changes_nothing(self) -> bool {
+        self.alpha >= 1.0 && !self.additive && self.slid == Vec2::ZERO
+    }
+}
+
+/// A material a tinted model has to itself.
+#[derive(Component)]
+pub(super) struct OwnMaterial {
+    /// The model's alpha, before the tint.
+    alpha: f32,
+}
+
+/// Gives tinted model atoms their own materials and keeps them up to date.
+pub(super) fn tint_models(
+    mut commands: Commands,
+    tinted: Query<(Entity, &Tint)>,
+    children: Query<&Children>,
+    mut parts: Query<(&mut MeshMaterial3d<StandardMaterial>, Option<&OwnMaterial>)>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+) {
+    for (root, tint) in &tinted {
+        for part in std::iter::once(root).chain(children.iter_descendants(root)) {
+            let Ok((mut handle, own)) = parts.get_mut(part) else {
+                continue;
+            };
+            let base = match own {
+                Some(own) => own.alpha,
+                None if tint.changes_nothing() => continue,
+                None => {
+                    let Some(mut copy) = materials.get(&handle.0).cloned() else {
+                        continue;
+                    };
+                    let alpha = copy.base_color.alpha();
+                    copy.alpha_mode = if tint.additive {
+                        AlphaMode::Add
+                    } else {
+                        AlphaMode::Blend
+                    };
+                    copy.unlit = true;
+                    handle.0 = materials.add(copy);
+                    // What lets light through throws no shadow.
+                    commands
+                        .entity(part)
+                        .insert((OwnMaterial { alpha }, bevy::light::NotShadowCaster));
+                    alpha
+                }
+            };
+            if let Some(mut material) = materials.get_mut(&handle.0) {
+                let alpha = base * tint.alpha;
+                // Added light fades by dimming, as it has no cover to lose.
+                material.base_color = if tint.additive {
+                    Color::linear_rgb(alpha, alpha, alpha)
+                } else {
+                    material.base_color.with_alpha(alpha)
+                };
+                material.uv_transform = bevy::math::Affine2::from_translation(tint.slid);
+            }
+        }
+    }
+}
+
 /// Shows the effects' model atoms, spawning the new ones and dropping
 /// those that are gone.
 fn place_models(
     commands: &mut Commands,
     view: &mut EffectView,
-    shown: Vec<(Source, u64, String, Vec3, f32)>,
+    shown: Vec<ShownModel>,
     mut library: Option<&mut ModelLibrary>,
     assets: &mut ModelAssets,
     placed: &mut Query<&mut Transform, Without<Camera3d>>,
 ) {
     let mut keep = std::collections::HashSet::new();
-    for (source, id, name, position, size) in shown {
+    for model in shown {
+        let ShownModel {
+            source,
+            id,
+            name,
+            position,
+            size,
+            facing,
+            tint,
+        } = model;
         keep.insert((source, id));
-        let transform = Transform::from_translation(world_position(position.to_array()))
+        let mut transform = Transform::from_translation(world_position(position.to_array()))
             .with_scale(Vec3::splat(size.max(0.0)));
+        if let Some(out) = facing {
+            let out = world_position(out.to_array()).normalize_or(Vec3::Y);
+            transform.rotation = Quat::from_rotation_arc(Vec3::Y, out);
+        }
         if let Some(entity) = view.models.get(&(source, id)) {
             if let Ok(mut placed) = placed.get_mut(*entity) {
                 *placed = transform;
+                commands.entity(*entity).insert(tint);
             }
             continue;
         }
@@ -314,7 +458,7 @@ fn place_models(
             .and_then(|library| library.spawn(look, transform, commands, assets))
             .unwrap_or(Entity::PLACEHOLDER);
         if entity != Entity::PLACEHOLDER {
-            commands.entity(entity).insert(LandEntity);
+            commands.entity(entity).insert((LandEntity, tint));
         }
         view.models.insert((source, id), entity);
     }
@@ -354,7 +498,17 @@ pub(super) fn draw_effects(
     let seconds = ((world.time - view.last_time) as f32).clamp(0.0, 0.25);
     view.last_time = world.time;
 
+    let strengths: HashMap<Source, f32> = world
+        .effects
+        .iter()
+        .map(|e| (Source::World(e.serial), e.magnitude))
+        .collect();
     // Effects come and go with the world's list and the scrolls on the land.
+    let sources: HashMap<Source, Vec3> = world
+        .effects
+        .iter()
+        .filter_map(|e| Some((Source::World(e.serial), e.from?)))
+        .collect();
     let mut wanted: HashMap<Source, (&str, Vec3, bool, f32)> = world
         .effects
         .iter()
@@ -403,6 +557,8 @@ pub(super) fn draw_effects(
                 Source::Held(id) => *id as u64 | 1 << 41,
             };
             let mut effect = Effect::new(kind, *position, seed);
+            effect.source = sources.get(source).copied();
+            effect.magnitude = strengths.get(source).copied().unwrap_or(1.0);
             // Show it as it would be by now.
             let mut behind = age.clamp(0.0, CATCH_UP);
             while behind > 0.0 {
@@ -413,6 +569,7 @@ pub(super) fn draw_effects(
         }
         let effect = view.running.get_mut(source).unwrap();
         effect.origin = *position;
+        effect.source = sources.get(source).copied();
         if *closing {
             effect.close_down();
         }
@@ -427,9 +584,30 @@ pub(super) fn draw_effects(
     let mut batches: HashMap<BatchKey, Quads> = HashMap::new();
     let mut shown_models = Vec::new();
     for (source, effect) in &view.running {
+        for chain in effect.chains(&ground) {
+            add_chain(&chain, camera, &mut batches);
+        }
         for draw in effect.draws() {
-            if let Look::Mesh { name, .. } = draw.look {
-                shown_models.push((*source, draw.id, name.clone(), draw.position, draw.size));
+            if let Look::Mesh {
+                name,
+                additive,
+                slide,
+            } = draw.look
+            {
+                let slid = *slide * world.time as f32;
+                shown_models.push(ShownModel {
+                    source: *source,
+                    id: draw.id,
+                    name: name.clone(),
+                    position: draw.position,
+                    size: draw.size,
+                    facing: draw.facing,
+                    tint: Tint {
+                        alpha: draw.color[3].clamp(0.0, 1.0),
+                        additive: *additive,
+                        slid: Vec2::new(slid.x.rem_euclid(1.0), slid.y.rem_euclid(1.0)),
+                    },
+                });
             } else {
                 add_quad(&draw, camera, &ground, &mut batches);
             }

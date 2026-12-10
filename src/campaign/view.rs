@@ -205,6 +205,7 @@ pub fn run(
                 sync_camera,
                 temple_view,
                 effect_view::draw_effects,
+                effect_view::tint_models,
                 draw_ui,
                 draw_captions,
             )
