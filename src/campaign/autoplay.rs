@@ -478,11 +478,9 @@ impl Autoplayer {
                             receptacle = receptacle.or(Some(at));
                         }
                     }
-                    "INSIDE_TEMPLE" => match world.inside_temple {
-                        None => actions.push(Action::EnterTemple),
-                        Some(since) if now - since > 8.0 => actions.push(Action::LeaveTemple),
-                        Some(_) => {}
-                    },
+                    "INSIDE_TEMPLE" if world.inside_temple.is_none() => {
+                        actions.push(Action::EnterTemple);
+                    }
                     "GAME_THING_CLICKED" => {
                         let id = args[0].object();
                         if id != 0 && world.get(id).is_some() {
@@ -583,6 +581,10 @@ impl Autoplayer {
                         .max_by_key(|id| by_creature(*id));
                 }
             }
+        }
+        // Look around the temple a while, then go back out to the land.
+        if world.inside_temple.is_some_and(|since| now - since > 8.0) {
+            actions.push(Action::LeaveTemple);
         }
         // One click a tick. Click each thing twice, as some choices ask for
         // confirmation, before moving on to the next.
