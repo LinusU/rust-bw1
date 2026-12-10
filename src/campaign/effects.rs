@@ -105,6 +105,17 @@ pub fn miracle(kind: i32) -> Option<&'static str> {
     })
 }
 
+/// Whether casting a miracle is a kind deed (1), a cruel one (-1) or neither.
+pub fn miracle_goodness(kind: i32) -> f32 {
+    match kind {
+        // Lightning, fire and the storm.
+        0 | 2 | 6 => -1.0,
+        // Forests, shields, food, healing, wood and water.
+        1 | 3..=5 | 7..=9 => 1.0,
+        _ => 0.0,
+    }
+}
+
 /// The effect a one-shot miracle of `SPELL_SEED_TYPE` shows while the hand
 /// holds it.
 pub fn miracle_in_hand(kind: i32) -> Option<&'static str> {

@@ -426,6 +426,8 @@ pub struct World {
     pub movie: Option<(i32, f64)>,
     /// When the player went into their temple, if they are inside.
     pub inside_temple: Option<f64>,
+    /// How good the player has been, from -1 (evil) to 1 (good).
+    pub alignment: f32,
     /// Running totals of player camera input, read with `GET_TOTAL_EVENTS`.
     pub events: std::collections::HashMap<i32, f32>,
     /// Visual effects running on the land.
@@ -463,6 +465,8 @@ pub struct VisualEffect {
     pub magnitude: f32,
 }
 
+/// How far one miracle moves the player's alignment.
+const MIRACLE_ALIGNMENT: f32 = 0.05;
 /// How far a shield the player casts reaches.
 const SHIELD_RADIUS: f32 = 30.0;
 /// How high above the ground the hand casts a miracle from.
@@ -636,6 +640,7 @@ impl World {
             fight_hits: BTreeMap::new(),
             movie: None,
             inside_temple: None,
+            alignment: 0.0,
             events: Default::default(),
             log: Vec::new(),
             verbose: false,
@@ -983,6 +988,8 @@ impl World {
                 store.resources[resource::FOOD] += MIRACLE_FOOD;
             }
         }
+        let deed = super::effects::miracle_goodness(subtype) * MIRACLE_ALIGNMENT;
+        self.alignment = (self.alignment + deed).clamp(-1.0, 1.0);
         if let Some(file) = super::effects::miracle(subtype) {
             self.start_effect(file, at, None, None, 0.0);
             self.cast_effect_from(at + Vec3::Y * HAND_HEIGHT);

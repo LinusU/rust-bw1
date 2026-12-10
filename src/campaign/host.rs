@@ -1428,7 +1428,7 @@ impl CampaignHost {
             | "CALL_COMPUTER_PLAYER" => vec![],
             "GET_COMPUTER_PLAYER_POSITION" => cells(world.camera.focus),
             "GET_COMPUTER_PLAYER_ATTITUDE" => float(0.0),
-            "GET_ALIGNMENT" => float(0.0),
+            "GET_ALIGNMENT" => float(self.world.alignment),
             "SET_TOWN_BELIEF" => vec![],
 
             _ => return None,
