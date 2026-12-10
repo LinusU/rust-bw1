@@ -89,6 +89,17 @@ fn main() -> ExitCode {
                 land => play_campaign(Path::new(path), land.flatten().unwrap_or(1), None),
             }
         }
+        [flag, path, rest @ ..] if flag == "--load-campaign" && rest.len() <= 1 => {
+            let save = match rest.first() {
+                Some(save) => Some(save.into()),
+                None => campaign::save::quicksave_path(),
+            };
+            let Some(save) = save else {
+                eprintln!("Campaign: name the saved game; HOME is not set");
+                return ExitCode::FAILURE;
+            };
+            start_campaign(Path::new(path), campaign::view::Start::Saved(save), None)
+        }
         [flag, path] if flag == "--view-land1" => {
             view_land(Path::new(path), CampaignLand::FIRST, None)
         }
@@ -145,7 +156,15 @@ fn play_campaign(
     land: u32,
     capture: Option<campaign::view::CaptureRequest>,
 ) -> ExitCode {
-    match campaign::view::run(path, land, capture) {
+    start_campaign(path, campaign::view::Start::Land(land), capture)
+}
+
+fn start_campaign(
+    path: &Path,
+    start: campaign::view::Start,
+    capture: Option<campaign::view::CaptureRequest>,
+) -> ExitCode {
+    match campaign::view::run(path, start, capture) {
         Ok(code) => code,
         Err(error) => {
             eprintln!("Campaign: {error}");
@@ -158,6 +177,7 @@ fn print_usage() {
     eprintln!("Usage: rust-bw1 [--smoke-test | --inspect-install <installation>]");
     eprintln!("       rust-bw1 --audit-install <installation> [--json]");
     eprintln!("       rust-bw1 --play-campaign <installation> [land]");
+    eprintln!("       rust-bw1 --load-campaign <installation> [save]");
     eprintln!("       rust-bw1 --campaign-headless <installation> [seconds] [land]");
     eprintln!("       rust-bw1 --capture-campaign <installation> <seconds> <output.png> [land]");
     eprintln!("       rust-bw1 --view-land <installation> <Land1|Land2|Land3|Land4|Land5|LandT>");

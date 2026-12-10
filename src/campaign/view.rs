@@ -49,6 +49,14 @@ struct Game {
     notice: Option<(String, f64)>,
 }
 
+/// How the campaign window starts.
+pub enum Start {
+    /// A new game on a land from 1 to 5.
+    Land(u32),
+    /// The game saved at a path.
+    Saved(PathBuf),
+}
+
 /// Something that belongs to the current land and goes when it changes.
 #[derive(Component)]
 struct LandEntity;
@@ -114,11 +122,15 @@ struct Capture {
 
 pub fn run(
     install: &Path,
-    land: u32,
+    start: Start,
     capture: Option<CaptureRequest>,
 ) -> Result<std::process::ExitCode, Box<dyn std::error::Error>> {
     let install = install.canonicalize()?;
-    let mut campaign = Campaign::starting_at(&install, land)?;
+    let mut campaign = match &start {
+        Start::Land(land) => Campaign::starting_at(&install, *land)?,
+        Start::Saved(path) => Campaign::load(&install, path)
+            .map_err(|error| format!("{}: {error}", path.display()))?,
+    };
     let capture_mode = capture.is_some();
     let mut app = App::new();
     if let Some(request) = capture {
@@ -163,7 +175,10 @@ pub fn run(
             shown_land: String::new(),
             install,
             paused: capture_mode,
-            quicksave: super::save::quicksave_path(),
+            quicksave: match start {
+                Start::Saved(path) => Some(path),
+                Start::Land(_) => super::save::quicksave_path(),
+            },
             notice: None,
         })
         .init_resource::<Visuals>()
