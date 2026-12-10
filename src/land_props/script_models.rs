@@ -358,6 +358,12 @@ impl ModelLibrary {
                 // Their own light, whatever the time of day.
                 for part in &mut model.parts {
                     part.material.unlit = true;
+                    // The evil one's body is marked as blended, but must
+                    // still hide what is behind it, as its lips do the
+                    // inside of its mouth.
+                    if part.material.alpha_mode == AlphaMode::Blend {
+                        part.material.alpha_mode = AlphaMode::Mask(0.5);
+                    }
                 }
                 let binds = model.inverse_binds.clone().map(|binds| {
                     assets
