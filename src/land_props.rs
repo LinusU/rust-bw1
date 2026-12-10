@@ -1095,6 +1095,9 @@ fn parse_mesh(bytes: &[u8], finished: bool, animated: bool) -> io::Result<Model>
                     cull_mode: None,
                     double_sided: true,
                     perceptual_roughness: 0.95,
+                    // The original gives scenery no highlights, and a low sun
+                    // would otherwise wash foliage out.
+                    reflectance: 0.0,
                     ..default()
                 },
             });
