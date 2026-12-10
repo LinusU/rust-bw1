@@ -670,7 +670,9 @@ impl World {
         let Some(id) = self.hand.held.take() else {
             return;
         };
+        let from = self.hand.position + Vec3::Y * 4.0;
         if let Some(object) = self.get_mut(id) {
+            object.position = from;
             object.velocity = velocity;
         }
     }
