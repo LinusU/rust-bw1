@@ -699,7 +699,10 @@ impl Vm {
                 let count = self.program.scripts[script].parameters as usize;
                 let stack = &mut self.tasks[index].stack;
                 let split = stack.len().saturating_sub(count);
-                let arguments = stack.split_off(split);
+                // The callee pops its parameters in declaration order, so
+                // the first argument pushed must end on top of its stack.
+                let mut arguments = stack.split_off(split);
+                arguments.reverse();
                 let parent = self.tasks[index].id;
                 let child = self.spawn(script, arguments, Some(parent));
                 if instruction.mode == 0 {
@@ -998,6 +1001,36 @@ mod tests {
         assert_eq!(vm.global("G"), Some(Value::Float(5.0)));
         vm.tick(&mut host, 0.1);
         assert_eq!(vm.global("G"), Some(Value::Float(10.0)));
+    }
+
+    #[test]
+    fn parameters_arrive_in_declaration_order() {
+        let mut vm = vm(
+            vec![
+                // Main: run script Child(1, 2)
+                /* 0 */
+                [PUSH, 0, FLOAT, f(1.0), 0],
+                /* 1 */ [PUSH, 0, FLOAT, f(2.0), 0],
+                /* 2 */ [CALL, 0, INT, 2, 0],
+                /* 3 */ [END, 0, 0, 0, 0],
+                // Child(First, Second): G = First - Second
+                /* 4 */
+                [POP, 1, FLOAT, 2, 0],
+                /* 5 */ [POP, 1, FLOAT, 3, 0],
+                /* 6 */ [PUSH, 1, FLOAT, 2, 0],
+                /* 7 */ [PUSH, 1, FLOAT, 3, 0],
+                /* 8 */ [6, 0, FLOAT, 0, 0],
+                /* 9 */ [POP, 1, FLOAT, 1, 0],
+                /* 10 */ [END, 0, 0, 0, 0],
+            ],
+            vec![
+                ("Main", "main.txt", vec![], 0, 0),
+                ("Child", "main.txt", vec!["First", "Second"], 4, 2),
+            ],
+        );
+        let mut host = Recorder::default();
+        vm.tick(&mut host, 0.1);
+        assert_eq!(vm.global("G"), Some(Value::Float(-1.0)));
     }
 
     #[test]
