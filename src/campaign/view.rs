@@ -6,16 +6,21 @@
 
 use std::{
     collections::HashMap,
+    io,
     path::{Path, PathBuf},
 };
 
 use bevy::{
+    asset::RenderAssetUsages,
     core_pipeline::tonemapping::Tonemapping,
     input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll},
     light::NotShadowReceiver,
     mesh::skinning::SkinnedMeshInverseBindposes,
     prelude::*,
-    render::view::DebandDither,
+    render::{
+        render_resource::{Extent3d, TextureDimension, TextureFormat},
+        view::DebandDither,
+    },
     window::PrimaryWindow,
 };
 
@@ -34,6 +39,7 @@ use crate::{
     },
     land_view::{spawn_terrain, world_position},
     land_villages::VillagerMotion,
+    spell_effects::read_texture,
 };
 
 mod advisor_view;
@@ -99,6 +105,10 @@ struct DialogueLine(usize);
 
 #[derive(Component)]
 struct ContinuePrompt;
+
+/// The mouse pictured beside the prompt to continue.
+#[derive(Component)]
+struct ContinueMouse;
 
 /// Whether F1 has asked for the controls and the state of the land.
 #[derive(Resource, Default)]
@@ -322,7 +332,11 @@ fn setup_view(
     ));
 }
 
-fn setup_ui(mut commands: Commands) {
+fn setup_ui(mut commands: Commands, game: Res<Game>, mut images: ResMut<Assets<Image>>) {
+    let mouse = mouse_picture(&game.install)
+        .map(|image| images.add(image))
+        .inspect_err(|error| eprintln!("No mouse picture: {error}"))
+        .ok();
     // Widescreen bars for cut scenes.
     for top in [true, false] {
         let mut node = Node {
@@ -381,15 +395,29 @@ fn setup_ui(mut commands: Commands) {
             for age in 0..SUBTITLES {
                 panel.spawn((Node::default(), DialogueLine(age)));
             }
-            panel.spawn((
-                Node {
+            panel
+                .spawn(Node {
                     position_type: PositionType::Absolute,
-                    right: px(24),
-                    bottom: px(8),
+                    right: px(6),
+                    bottom: px(0),
+                    align_items: AlignItems::Center,
                     ..default()
-                },
-                ContinuePrompt,
-            ));
+                })
+                .with_children(|row| {
+                    row.spawn((Node::default(), ContinuePrompt));
+                    if let Some(mouse) = mouse {
+                        row.spawn((
+                            Node {
+                                width: vh(4.1),
+                                height: vh(4.1),
+                                ..default()
+                            },
+                            ImageNode::new(mouse),
+                            Visibility::Hidden,
+                            ContinueMouse,
+                        ));
+                    }
+                });
         });
     commands.spawn((
         Node {
@@ -1427,6 +1455,36 @@ const SUBTITLE_LOOKS: [(f32, f32); SUBTITLES] = [(1.0, 1.0), (0.82, 0.8), (0.72,
 /// The newest subtitle's line height, in window heights.
 const SUBTITLE_HEIGHT: f32 = 0.033;
 
+/// The plain wheeled mouse from the original's sheet of mouse pictures.
+fn mouse_picture(install: &Path) -> io::Result<Image> {
+    // The sheet is four cells by four; this one starts the third row.
+    const CELL: usize = 64;
+    const ROW: usize = 2;
+    let (side, sheet) = read_texture(install, "Data/Textures/mousehelp.raw")?;
+    let side = side as usize;
+    if side < CELL * 4 {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "the sheet of mouse pictures is too small",
+        ));
+    }
+    let pixels = (ROW * CELL..(ROW + 1) * CELL)
+        .flat_map(|y| &sheet[y * side * 4..(y * side + CELL) * 4])
+        .copied()
+        .collect();
+    Ok(Image::new(
+        Extent3d {
+            width: CELL as u32,
+            height: CELL as u32,
+            depth_or_array_layers: 1,
+        },
+        TextureDimension::D2,
+        pixels,
+        TextureFormat::Rgba8UnormSrgb,
+        RenderAssetUsages::default(),
+    ))
+}
+
 /// The colour the original writes a narrator's words in: the good advisor's
 /// pale gold, the evil one's rose, and white for everyone else.
 fn narrator_look(narrator: &str) -> ([f32; 3], Voice) {
@@ -1441,7 +1499,8 @@ fn narrator_look(narrator: &str) -> ([f32; 3], Voice) {
 fn draw_subtitles(
     game: Res<Game>,
     camera: Single<&Camera, With<Camera3d>>,
-    mut band: Single<&mut Visibility, With<DialogueBox>>,
+    mut band: Single<&mut Visibility, (With<DialogueBox>, Without<ContinueMouse>)>,
+    mut mouse: Query<&mut Visibility, With<ContinueMouse>>,
     lines: Query<(Entity, &DialogueLine)>,
     prompt: Single<Entity, With<ContinuePrompt>>,
     mut commands: Commands,
@@ -1501,6 +1560,14 @@ fn draw_subtitles(
         .line
         .as_ref()
         .is_some_and(|line| line.awaits_click && !line.read);
+    for mut visibility in &mut mouse {
+        // Inherited, so that it goes with the band.
+        *visibility = if waiting {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        };
+    }
     // After the lines, so that a change to it alone redraws.
     texts.push(GameText {
         text: if waiting { "Continue" } else { "" }.to_owned(),
