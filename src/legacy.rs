@@ -168,13 +168,22 @@ pub struct Landscape {
     /// The relief that grains the ground, around a middle grey.
     bump: Vec<u8>,
     bump_mean: f32,
+    /// The grain of ground seen close up, if the installation has it.
+    pub detail: Option<Vec<u8>>,
 }
 
 impl Landscape {
     pub fn read(path: &Path) -> io::Result<Self> {
         let file = File::open(path)?;
         let length = file.metadata()?.len();
-        Self::read_from(io::BufReader::new(file), length)
+        let mut landscape = Self::read_from(io::BufReader::new(file), length)?;
+        // Lands sit in `Data/Landscape`, beside the textures they share.
+        landscape.detail = path
+            .parent()
+            .and_then(Path::parent)
+            .and_then(|data| std::fs::read(data.join("Textures/smallbumpa.raw")).ok())
+            .filter(|bytes| bytes.len() == MAP_BYTES);
+        Ok(landscape)
     }
 
     pub(crate) fn read_from(mut reader: impl Read + io::Seek, length: u64) -> io::Result<Self> {
@@ -282,6 +291,7 @@ impl Landscape {
             bump_mean: (bump.iter().map(|&b| f32::from(b)).sum::<f32>() / MAP_BYTES as f32)
                 .max(1.0),
             bump,
+            detail: None,
         })
     }
 
@@ -499,6 +509,7 @@ mod tests {
             noise: vec![],
             bump: vec![128; MAP_BYTES],
             bump_mean: 128.0,
+            detail: None,
         };
         assert_eq!(landscape.cell(&landscape.blocks[0], 15, 8).water(), 0.0);
         assert_eq!(landscape.cell(&landscape.blocks[0], 16, 8).water(), 1.0);

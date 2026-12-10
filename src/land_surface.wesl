@@ -12,6 +12,15 @@ struct SurfaceUniform {
 @group(constants::MATERIAL_BIND_GROUP) @binding(100)
 var<uniform> surface: SurfaceUniform;
 
+@group(constants::MATERIAL_BIND_GROUP) @binding(101)
+var detail_texture: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(102)
+var detail_sampler: sampler;
+
+// The world units one turn of the detail texture covers, and its middle grey.
+const DETAIL_SPAN: f32 = 12.0;
+const DETAIL_MIDDLE: f32 = 0.13;
+
 fn hash(point: vec2<f32>) -> f32 {
     let q = fract(vec3(point.xyx) * 0.1031);
     let r = q + dot(q, q.yzx + 33.33);
@@ -74,11 +83,15 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOut
             pbr, vec4(pbr.material.base_color.rgb, 1.0));
         return model;
     }
+    // Sampled before any branching, and faded out before it would shimmer.
+    let detail_uv = in.world_position.xz / DETAIL_SPAN;
+    let grain = textureSample(detail_texture, detail_sampler, detail_uv).r;
+    let near = 1.0 - smoothstep(0.01, 0.08, length(fwidth(detail_uv)));
     let water_coverage = max(pbr.material.base_color.a, surface.water.y);
     pbr.material.base_color.a = 1.0;
     var color = water_color(in.world_position.xyz, pbr.V);
     if water_coverage < 0.999 {
-        let land = apply_pbr_lighting(pbr).rgb;
+        let land = apply_pbr_lighting(pbr).rgb * (1.0 + (grain - DETAIL_MIDDLE) * 1.6 * near);
         color = mix(land, color, water_coverage);
     }
     var out: FragmentOutput;

@@ -17,6 +17,7 @@ use bevy::{
     asset::RenderAssetUsages,
     camera::RenderTarget,
     core_pipeline::tonemapping::Tonemapping,
+    image::{ImageAddressMode, ImageSampler, ImageSamplerDescriptor},
     input::mouse::AccumulatedMouseMotion,
     mesh::{Indices, PrimitiveTopology, skinning::SkinnedMeshInverseBindposes},
     prelude::*,
@@ -414,6 +415,10 @@ pub(crate) fn spawn_terrain(
 ) -> Vec<Entity> {
     let mut entities = Vec::new();
     let mut terrain_collider = collide.then(TerrainColliderBuilder::default);
+    let detail = landscape
+        .detail
+        .as_ref()
+        .map(|grain| images.add(detail_texture(grain.clone())));
     for block in &landscape.blocks {
         let texture = images.add(block_texture(landscape, block));
         let mesh = block_mesh(landscape, block);
@@ -435,7 +440,7 @@ pub(crate) fn spawn_terrain(
                             reflectance: 0.0,
                             ..default()
                         },
-                        extension: WaterSurface::new(false, clock),
+                        extension: WaterSurface::new(false, clock).with_detail(detail.clone()),
                     })),
                 ))
                 .id(),
@@ -554,6 +559,27 @@ fn block_mesh(land: &Landscape, block: &Block) -> Mesh {
     .with_inserted_indices(Indices::U32(indices));
     mesh.compute_smooth_normals();
     mesh
+}
+
+/// The grain of nearby ground, repeating across the land.
+fn detail_texture(grain: Vec<u8>) -> Image {
+    let mut image = Image::new(
+        Extent3d {
+            width: 256,
+            height: 256,
+            depth_or_array_layers: 1,
+        },
+        TextureDimension::D2,
+        grain,
+        TextureFormat::R8Unorm,
+        RenderAssetUsages::RENDER_WORLD,
+    );
+    image.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
+        address_mode_u: ImageAddressMode::Repeat,
+        address_mode_v: ImageAddressMode::Repeat,
+        ..ImageSamplerDescriptor::linear()
+    });
+    image
 }
 
 fn block_texture(land: &Landscape, block: &Block) -> Image {

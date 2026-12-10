@@ -20,6 +20,10 @@ pub struct WaterSurface {
     water: Vec4,
     #[uniform(100)]
     sun: Vec4,
+    /// The rocky grain seen on ground close to the camera.
+    #[texture(101)]
+    #[sampler(102)]
+    detail: Option<Handle<Image>>,
 }
 
 impl WaterSurface {
@@ -33,11 +37,17 @@ impl WaterSurface {
                 lighting.twilight,
             ),
             sun: lighting.direction.extend(lighting.elevation),
+            detail: None,
         }
     }
 }
 
 impl WaterSurface {
+    pub fn with_detail(mut self, detail: Option<Handle<Image>>) -> Self {
+        self.detail = detail;
+        self
+    }
+
     /// Draws a block's land alone, as a model of it does.
     pub fn leave_out_water(&mut self) {
         self.water.y = -1.0;
@@ -235,7 +245,9 @@ fn update_lighting(
     );
     for (_, material) in surfaces.iter_mut() {
         let waterless = material.extension.water.y < 0.0;
+        let detail = material.extension.detail.take();
         material.extension = WaterSurface::new(material.extension.water.y > 0.5, &clock);
+        material.extension.detail = detail;
         if waterless {
             material.extension.leave_out_water();
         }
