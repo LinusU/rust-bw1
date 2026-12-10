@@ -6,4 +6,5 @@ pub mod host;
 pub mod map;
 pub mod runner;
 pub mod text;
+pub mod view;
 pub mod world;

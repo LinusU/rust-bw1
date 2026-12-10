@@ -64,6 +64,32 @@ fn main() -> ExitCode {
                 }
             }
         }
+        [flag, path, seconds, output] if flag == "--capture-campaign" => {
+            let Some(seconds) = seconds.to_str().and_then(|s| s.parse().ok()) else {
+                print_usage();
+                return ExitCode::FAILURE;
+            };
+            let request = campaign::view::CaptureRequest {
+                seconds,
+                output: output.into(),
+            };
+            match campaign::view::run(Path::new(path), Some(request)) {
+                Ok(code) => code,
+                Err(error) => {
+                    eprintln!("Campaign: {error}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
+        [flag, path] if flag == "--play-campaign" => {
+            match campaign::view::run(Path::new(path), None) {
+                Ok(code) => code,
+                Err(error) => {
+                    eprintln!("Campaign: {error}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
         [flag, path] if flag == "--view-land1" => {
             view_land(Path::new(path), CampaignLand::FIRST, None)
         }
@@ -98,6 +124,9 @@ fn main() -> ExitCode {
 fn print_usage() {
     eprintln!("Usage: rust-bw1 [--smoke-test | --inspect-install <installation>]");
     eprintln!("       rust-bw1 --audit-install <installation> [--json]");
+    eprintln!("       rust-bw1 --play-campaign <installation>");
+    eprintln!("       rust-bw1 --campaign-headless <installation> [seconds]");
+    eprintln!("       rust-bw1 --capture-campaign <installation> <seconds> <output.png>");
     eprintln!("       rust-bw1 --view-land <installation> <Land1|Land2|Land3|Land4|Land5|LandT>");
     eprintln!(
         "       rust-bw1 --capture-land <installation> <land> <drydock-sidecar.json> <output.png> [hour] [scene-seconds] [idle|walk]"

@@ -489,7 +489,7 @@ fn capture_frame(
     }
 }
 
-fn write_png(image: &Image, output: &Path) -> Result<(), Box<dyn std::error::Error>> {
+pub(crate) fn write_png(image: &Image, output: &Path) -> Result<(), Box<dyn std::error::Error>> {
     let pixels = image.clone().try_into_dynamic()?;
     let mut file = BufWriter::new(File::create_new(output)?);
     let result = pixels

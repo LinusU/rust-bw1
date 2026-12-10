@@ -1,0 +1,1026 @@
+//! `--play-campaign`: plays the original campaign in a window.
+//!
+//! The challenge scripts run in [`Campaign`]; this module draws its world
+//! with the land renderer and turns mouse and keyboard input into the
+//! player actions the scripts watch for.
+
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+};
+
+use bevy::{
+    core_pipeline::tonemapping::Tonemapping,
+    input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll},
+    mesh::skinning::SkinnedMeshInverseBindposes,
+    prelude::*,
+    render::view::DebandDither,
+    window::PrimaryWindow,
+};
+
+use super::{
+    runner::{Campaign, land_script},
+    world::{ObjectType, World as ScriptWorld},
+};
+use crate::{
+    land_environment::{LandEnvironmentPlugin, LandSurface, SceneClock},
+    land_props::{
+        AnimalAnimationPlugin, LandProps, PropOrigin, VillagerAnimationPlugin, VillagerPlayback,
+    },
+    land_view::{spawn_terrain, world_position},
+    land_villages::VillagerMotion,
+};
+
+/// The running campaign, owned by the Bevy app.
+#[derive(Resource)]
+struct Game {
+    campaign: Campaign,
+    /// The land the view currently shows.
+    shown_land: String,
+    install: PathBuf,
+    paused: bool,
+}
+
+/// Something that belongs to the current land and goes when it changes.
+#[derive(Component)]
+struct LandEntity;
+
+/// A rendered entity that mirrors a script object.
+#[derive(Component)]
+struct ScriptLink {
+    id: u32,
+    base: Transform,
+    base_angle: f32,
+}
+
+/// Rendered entities by script object.
+#[derive(Resource, Default)]
+struct Visuals {
+    by_object: HashMap<u32, Entity>,
+    /// Whether props have been matched to script objects yet.
+    linked: bool,
+}
+
+#[derive(Resource)]
+struct Shapes {
+    villager: (Handle<Mesh>, Handle<StandardMaterial>),
+    creature: (Handle<Mesh>, Handle<StandardMaterial>),
+    highlight: (Handle<Mesh>, Handle<StandardMaterial>),
+    silver: Handle<StandardMaterial>,
+    rock: (Handle<Mesh>, Handle<StandardMaterial>),
+    animal: (Handle<Mesh>, Handle<StandardMaterial>),
+    hand: (Handle<Mesh>, Handle<StandardMaterial>),
+}
+
+#[derive(Component)]
+struct HandMarker;
+
+#[derive(Component)]
+struct DialogueBox;
+
+#[derive(Component)]
+struct DialogueSpeaker;
+
+#[derive(Component)]
+struct DialogueText;
+
+#[derive(Component)]
+struct Caption;
+
+#[derive(Component)]
+struct StatusLine;
+
+#[derive(Component)]
+struct Widescreen;
+
+#[derive(Component)]
+struct FadeCurtain;
+
+#[derive(Component)]
+struct TempleOverlay;
+
+/// `--capture-campaign`: a picture of the campaign after the stand-in
+/// player has played it for a while.
+pub struct CaptureRequest {
+    pub seconds: f64,
+    pub output: PathBuf,
+}
+
+#[derive(Resource)]
+struct Capture {
+    output: PathBuf,
+    target: Handle<Image>,
+    frames: u32,
+}
+
+pub fn run(
+    install: &Path,
+    capture: Option<CaptureRequest>,
+) -> Result<std::process::ExitCode, Box<dyn std::error::Error>> {
+    let install = install.canonicalize()?;
+    let mut campaign = Campaign::new(&install)?;
+    let capture_mode = capture.is_some();
+    let mut app = App::new();
+    if let Some(request) = capture {
+        if request.output.starts_with(&install) || request.output.exists() {
+            return Err("choose a new PNG path outside the installation".into());
+        }
+        let mut player = super::autoplay::Autoplayer::new();
+        campaign.host.record_polls = true;
+        while campaign.vm.time() < request.seconds && !campaign.finished() {
+            campaign.autoplay_step(&mut player)?;
+        }
+        app.add_plugins(
+            DefaultPlugins
+                .set(WindowPlugin {
+                    primary_window: None,
+                    exit_condition: bevy::window::ExitCondition::DontExit,
+                    ..default()
+                })
+                .disable::<bevy::winit::WinitPlugin>(),
+        )
+        .add_plugins(bevy::app::ScheduleRunnerPlugin::run_loop(
+            std::time::Duration::from_millis(16),
+        ))
+        .insert_resource(PendingCapture(request.output))
+        .add_systems(Update, capture_frame);
+    } else {
+        app.add_plugins(DefaultPlugins.set(WindowPlugin {
+            primary_window: Some(Window {
+                title: "Black & White — Campaign".into(),
+                resolution: (1280, 800).into(),
+                ..default()
+            }),
+            ..default()
+        }));
+    }
+    app.insert_resource(SceneClock::interactive())
+        .insert_resource(VillagerPlayback::interactive())
+        .insert_resource(Game {
+            campaign,
+            shown_land: String::new(),
+            install,
+            paused: capture_mode,
+        })
+        .init_resource::<Visuals>()
+        .add_plugins((
+            LandEnvironmentPlugin,
+            VillagerAnimationPlugin,
+            AnimalAnimationPlugin,
+        ))
+        .add_systems(Startup, (setup_view, setup_ui, load_land).chain())
+        .add_systems(
+            Update,
+            (
+                load_land,
+                link_props,
+                player_camera,
+                player_hand,
+                advance_scripts,
+                sync_objects,
+                sync_camera,
+                draw_ui,
+            )
+                .chain(),
+        );
+    Ok(std::process::Termination::report(app.run()))
+}
+
+#[derive(Resource)]
+struct PendingCapture(PathBuf);
+
+fn setup_view(
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut images: ResMut<Assets<Image>>,
+    pending: Option<Res<PendingCapture>>,
+) {
+    let mut material = |color: Color, emissive: LinearRgba| {
+        materials.add(StandardMaterial {
+            base_color: color,
+            emissive,
+            perceptual_roughness: 0.9,
+            ..default()
+        })
+    };
+    let gold = material(Color::srgb(1.0, 0.82, 0.3), LinearRgba::rgb(2.0, 1.5, 0.4));
+    let silver = material(
+        Color::srgb(0.85, 0.88, 0.95),
+        LinearRgba::rgb(1.2, 1.25, 1.4),
+    );
+    let shapes = Shapes {
+        villager: (
+            meshes.add(Capsule3d::new(0.6, 1.6)),
+            material(Color::srgb(0.78, 0.55, 0.38), LinearRgba::BLACK),
+        ),
+        creature: (
+            meshes.add(Capsule3d::new(3.0, 8.0)),
+            material(Color::srgb(0.55, 0.42, 0.3), LinearRgba::BLACK),
+        ),
+        highlight: (meshes.add(Cylinder::new(1.2, 6.0)), gold),
+        silver,
+        rock: (
+            meshes.add(Sphere::new(1.5)),
+            material(Color::srgb(0.5, 0.5, 0.52), LinearRgba::BLACK),
+        ),
+        animal: (
+            meshes.add(Cuboid::new(1.2, 1.2, 2.2)),
+            material(Color::srgb(0.92, 0.9, 0.85), LinearRgba::BLACK),
+        ),
+        hand: (
+            meshes.add(Sphere::new(1.4)),
+            material(
+                Color::srgba(1.0, 0.9, 0.7, 0.7),
+                LinearRgba::rgb(0.6, 0.5, 0.3),
+            ),
+        ),
+    };
+    commands.spawn((
+        Mesh3d(shapes.hand.0.clone()),
+        MeshMaterial3d(shapes.hand.1.clone()),
+        Transform::default(),
+        Visibility::Hidden,
+        HandMarker,
+    ));
+    commands.insert_resource(shapes);
+    let target = match pending {
+        Some(pending) => {
+            let image = images.add(Image::new_target_texture(
+                1280,
+                800,
+                bevy::render::render_resource::TextureFormat::Rgba8UnormSrgb,
+                None,
+            ));
+            commands.insert_resource(Capture {
+                output: pending.0.clone(),
+                target: image.clone(),
+                frames: 0,
+            });
+            bevy::camera::RenderTarget::Image(image.into())
+        }
+        None => bevy::camera::RenderTarget::default(),
+    };
+    commands.spawn((
+        Camera3d::default(),
+        IsDefaultUiCamera,
+        target,
+        Projection::Perspective(PerspectiveProjection {
+            fov: 55.0_f32.to_radians(),
+            near: 0.25,
+            far: 14_000.0,
+            ..default()
+        }),
+        Tonemapping::None,
+        DebandDither::Disabled,
+        Transform::from_xyz(1500.0, 200.0, -2000.0).looking_at(Vec3::ZERO, Vec3::Y),
+    ));
+}
+
+fn setup_ui(mut commands: Commands) {
+    // Widescreen bars for cut scenes.
+    for top in [true, false] {
+        let mut node = Node {
+            position_type: PositionType::Absolute,
+            left: px(0),
+            right: px(0),
+            height: percent(11),
+            ..default()
+        };
+        if top {
+            node.top = px(0);
+        } else {
+            node.bottom = px(0);
+        }
+        commands.spawn((
+            node,
+            BackgroundColor(Color::BLACK),
+            Visibility::Hidden,
+            Widescreen,
+        ));
+    }
+    commands.spawn((
+        Node {
+            position_type: PositionType::Absolute,
+            left: px(0),
+            right: px(0),
+            top: px(0),
+            bottom: px(0),
+            ..default()
+        },
+        BackgroundColor(Color::NONE),
+        FadeCurtain,
+    ));
+    commands
+        .spawn((
+            Node {
+                position_type: PositionType::Absolute,
+                left: percent(12),
+                right: percent(12),
+                bottom: px(28),
+                padding: UiRect::axes(px(18), px(12)),
+                flex_direction: FlexDirection::Column,
+                row_gap: px(4),
+                ..default()
+            },
+            BackgroundColor(Color::srgba(0.05, 0.04, 0.03, 0.82)),
+            Visibility::Hidden,
+            DialogueBox,
+        ))
+        .with_children(|panel| {
+            panel.spawn((
+                Text::new(""),
+                TextFont::from_font_size(15.0),
+                TextColor(Color::srgb(1.0, 0.83, 0.5)),
+                DialogueSpeaker,
+            ));
+            panel.spawn((
+                Text::new(""),
+                TextFont::from_font_size(20.0),
+                TextColor(Color::srgb(0.96, 0.94, 0.9)),
+                DialogueText,
+            ));
+        });
+    commands.spawn((
+        Text::new(""),
+        TextFont::from_font_size(24.0),
+        TextColor(Color::srgb(1.0, 0.95, 0.8)),
+        TextLayout::justify(Justify::Center),
+        Node {
+            position_type: PositionType::Absolute,
+            top: percent(16),
+            left: percent(10),
+            right: percent(10),
+            ..default()
+        },
+        Caption,
+    ));
+    commands.spawn((
+        Text::new(""),
+        TextFont::from_font_size(13.0),
+        TextColor(Color::srgba(1.0, 1.0, 1.0, 0.85)),
+        Node {
+            position_type: PositionType::Absolute,
+            top: px(10),
+            left: px(12),
+            ..default()
+        },
+        StatusLine,
+    ));
+    commands
+        .spawn((
+            Node {
+                position_type: PositionType::Absolute,
+                left: px(0),
+                right: px(0),
+                top: px(0),
+                bottom: px(0),
+                align_items: AlignItems::Center,
+                justify_content: JustifyContent::Center,
+                ..default()
+            },
+            BackgroundColor(Color::srgba(0.1, 0.06, 0.02, 0.88)),
+            Visibility::Hidden,
+            TempleOverlay,
+        ))
+        .with_children(|overlay| {
+            overlay.spawn((
+                Text::new("Inside your Temple\n\nPress Esc to leave"),
+                TextFont::from_font_size(30.0),
+                TextColor(Color::srgb(1.0, 0.86, 0.55)),
+                TextLayout::justify(Justify::Center),
+            ));
+        });
+}
+
+/// Builds the land the scripts are on whenever it changes.
+#[allow(clippy::too_many_arguments)]
+fn load_land(
+    mut commands: Commands,
+    mut game: ResMut<Game>,
+    mut visuals: ResMut<Visuals>,
+    old: Query<Entity, Or<(With<LandEntity>, With<PropOrigin>)>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut surfaces: ResMut<Assets<LandSurface>>,
+    mut images: ResMut<Assets<Image>>,
+    mut inverse_binds: ResMut<Assets<SkinnedMeshInverseBindposes>>,
+    clock: Res<SceneClock>,
+) {
+    let land = game.campaign.world().land_name.clone();
+    if land == game.shown_land {
+        return;
+    }
+    let Some(landscape) = game.campaign.world().landscape.clone() else {
+        return;
+    };
+    for entity in &old {
+        commands.entity(entity).despawn();
+    }
+    visuals.by_object.clear();
+    visuals.linked = false;
+    for entity in spawn_terrain(
+        &mut commands,
+        &landscape,
+        &mut meshes,
+        &mut surfaces,
+        &mut images,
+        &clock,
+        false,
+    ) {
+        commands.entity(entity).insert(LandEntity);
+    }
+    match land_script(&game.install, &land)
+        .ok_or_else(|| std::io::Error::other("no land script"))
+        .and_then(|script| LandProps::read(&game.install, &script, &landscape, false))
+    {
+        Ok(props) => {
+            props.spawn(
+                &mut commands,
+                &mut meshes,
+                &mut materials,
+                &mut images,
+                &mut inverse_binds,
+            );
+        }
+        Err(error) => eprintln!("{land}: props unavailable: {error}"),
+    }
+    eprintln!("Showing {land}");
+    game.shown_land = land;
+}
+
+/// Matches props placed by the land script to the script objects made from
+/// the same lines, so scripts can move and remove them.
+fn link_props(
+    mut commands: Commands,
+    game: Res<Game>,
+    mut visuals: ResMut<Visuals>,
+    props: Query<(Entity, &PropOrigin, &Transform), Without<ScriptLink>>,
+) {
+    if visuals.linked || props.is_empty() {
+        return;
+    }
+    let world = game.campaign.world();
+    let mut taken = std::collections::HashSet::new();
+    for (entity, origin, transform) in &props {
+        let at = Vec2::new(origin.0.x, -origin.0.z);
+        let found = world
+            .objects
+            .values()
+            .filter(|object| !taken.contains(&object.id) && visible_kind(object.kind))
+            .map(|object| (object.flat().distance(at), object.id))
+            .filter(|(distance, _)| *distance < 0.75)
+            .min_by(|a, b| a.0.total_cmp(&b.0));
+        if let Some((_, id)) = found {
+            taken.insert(id);
+            let base_angle = world.get(id).map_or(0.0, |object| object.angle);
+            commands.entity(entity).insert(ScriptLink {
+                id,
+                base: *transform,
+                base_angle,
+            });
+            visuals.by_object.insert(id, entity);
+        }
+    }
+    visuals.linked = true;
+}
+
+/// Script objects that have a body in the world.
+fn visible_kind(kind: ObjectType) -> bool {
+    !matches!(
+        kind,
+        ObjectType::None
+            | ObjectType::Marker
+            | ObjectType::Town
+            | ObjectType::Flock
+            | ObjectType::Timer
+            | ObjectType::InfluenceRing
+            | ObjectType::WeatherThing
+            | ObjectType::ComputerPlayer
+            | ObjectType::Dance
+            | ObjectType::Field
+    )
+}
+
+fn script_controls_camera(world: &ScriptWorld) -> bool {
+    world.camera.owner.is_some() || !world.camera.arrived()
+}
+
+/// Rotate, tilt, zoom and drag the land, as the player would.
+fn player_camera(
+    mut game: ResMut<Game>,
+    keys: Res<ButtonInput<KeyCode>>,
+    buttons: Res<ButtonInput<MouseButton>>,
+    motion: Res<AccumulatedMouseMotion>,
+    scroll: Res<AccumulatedMouseScroll>,
+    time: Res<Time>,
+) {
+    let world = &mut game.campaign.host.world;
+    if script_controls_camera(world) || world.inside_temple.is_some() {
+        return;
+    }
+    let dt = time.delta_secs();
+    let axis = |positive, negative| {
+        i8::from(keys.pressed(positive)) as f32 - i8::from(keys.pressed(negative)) as f32
+    };
+    let mut rotate = axis(KeyCode::KeyQ, KeyCode::KeyE) * 70.0 * dt;
+    let mut pitch = axis(KeyCode::KeyR, KeyCode::KeyF) * 40.0 * dt;
+    if buttons.pressed(MouseButton::Middle) || buttons.pressed(MouseButton::Right) {
+        rotate -= motion.delta.x * 0.25;
+        pitch += motion.delta.y * 0.15;
+    }
+    if rotate != 0.0 {
+        world.rotate_camera(rotate);
+    }
+    if pitch != 0.0 {
+        world.pitch_camera(pitch);
+    }
+    let distance = world.camera.position.distance(world.camera.focus);
+    let mut zoom = scroll.delta.y * distance * 0.1;
+    zoom += axis(KeyCode::Equal, KeyCode::Minus) * distance * dt;
+    if zoom != 0.0 {
+        world.zoom_camera(zoom);
+    }
+    let offset = world.camera.focus - world.camera.position;
+    let forward = Vec2::new(offset.x, offset.z).normalize_or_zero();
+    let right = Vec2::new(-forward.y, forward.x);
+    let pan =
+        forward * axis(KeyCode::KeyW, KeyCode::KeyS) + right * axis(KeyCode::KeyD, KeyCode::KeyA);
+    if pan != Vec2::ZERO {
+        let speed = distance.max(40.0) * 0.9;
+        let step = pan.normalize() * speed * dt;
+        let step = Vec3::new(step.x, 0.0, step.y);
+        let camera = &mut world.camera;
+        camera.focus += step;
+        camera.position += step;
+        let ground = world.ground(world.camera.focus);
+        let lift = ground.y - world.camera.focus.y;
+        world.camera.focus.y += lift;
+        world.camera.position.y += lift;
+    }
+}
+
+/// Where the ray under the cursor meets the land, in game coordinates.
+fn pick_ground(world: &ScriptWorld, ray: Ray3d) -> Option<Vec3> {
+    let mut previous = ray.origin;
+    let step = 2.0;
+    for i in 1..2500 {
+        let point = ray.origin + *ray.direction * (i as f32 * step);
+        let game = Vec3::new(point.x, point.y, -point.z);
+        if game.y <= world.height(game.x, game.z) {
+            // Refine between the last two samples.
+            let mut low = previous;
+            let mut high = point;
+            for _ in 0..12 {
+                let middle = (low + high) * 0.5;
+                if middle.y <= world.height(middle.x, -middle.z) {
+                    high = middle;
+                } else {
+                    low = middle;
+                }
+            }
+            return Some(Vec3::new(high.x, high.y, -high.z));
+        }
+        previous = point;
+    }
+    None
+}
+
+/// The script object drawn nearest the cursor, if any is close.
+fn pick_object(
+    world: &ScriptWorld,
+    camera: (&Camera, &GlobalTransform),
+    cursor: Vec2,
+) -> Option<u32> {
+    let (camera, transform) = camera;
+    world
+        .objects
+        .values()
+        .filter(|object| object.alive && visible_kind(object.kind))
+        .filter(|object| Some(object.id) != world.hand.held)
+        .filter_map(|object| {
+            let at = world_position(object.position.to_array()) + Vec3::Y * 1.5;
+            let screen = camera.world_to_viewport(transform, at).ok()?;
+            let depth = transform.translation().distance(at);
+            let reach = (40.0 * 300.0 / depth.max(30.0)).clamp(14.0, 48.0);
+            let bonus = if object.kind == ObjectType::Highlight {
+                0.6
+            } else {
+                1.0
+            };
+            let distance = screen.distance(cursor) * bonus;
+            (distance < reach && depth < 1500.0).then_some((distance, object.id))
+        })
+        .min_by(|a, b| a.0.total_cmp(&b.0))
+        .map(|(_, id)| id)
+}
+
+/// Clicking, picking up, dropping and throwing with the hand.
+fn player_hand(
+    mut game: ResMut<Game>,
+    keys: Res<ButtonInput<KeyCode>>,
+    buttons: Res<ButtonInput<MouseButton>>,
+    window: Single<&Window, With<PrimaryWindow>>,
+    camera: Single<(&Camera, &GlobalTransform)>,
+    mut last_click: Local<Option<(f64, Vec2)>>,
+    mut hand: Single<(&mut Transform, &mut Visibility), With<HandMarker>>,
+) {
+    if keys.just_pressed(KeyCode::KeyP) {
+        game.paused = !game.paused;
+    }
+    let world = &mut game.campaign.host.world;
+    if keys.just_pressed(KeyCode::Space) || keys.just_pressed(KeyCode::Enter) {
+        if let Some(line) = &mut world.dialogue.line {
+            line.read = true;
+        }
+        world.input.skip_line = true;
+    }
+    if world.inside_temple.is_some() {
+        if keys.just_pressed(KeyCode::Escape) {
+            world.inside_temple = None;
+        }
+        *hand.1 = Visibility::Hidden;
+        return;
+    }
+    let (camera_view, camera_transform) = *camera;
+    let Some(cursor) = window.cursor_position() else {
+        return;
+    };
+    let ground = camera_view
+        .viewport_to_world(camera_transform, cursor)
+        .ok()
+        .and_then(|ray| pick_ground(world, ray));
+    if let Some(point) = ground {
+        world.hand.position = point;
+        hand.0.translation = world_position(point.to_array()) + Vec3::Y * 1.5;
+        *hand.1 = Visibility::Visible;
+    } else {
+        *hand.1 = Visibility::Hidden;
+    }
+    if !buttons.just_pressed(MouseButton::Left) && !keys.just_pressed(KeyCode::KeyT) {
+        return;
+    }
+    if keys.just_pressed(KeyCode::KeyT) {
+        // Throw what the hand holds towards the land under the cursor.
+        if let (Some(id), Some(target)) = (world.hand.held, ground) {
+            let from = world.position(id);
+            let flat = Vec2::new(target.x - from.x, target.z - from.z);
+            let speed = (flat.length() * 1.2).clamp(20.0, 160.0);
+            let direction = flat.normalize_or_zero();
+            let velocity = Vec3::new(direction.x * speed, speed * 0.5, direction.y * speed);
+            world.throw_held(velocity);
+        }
+        return;
+    }
+    let now = world.time;
+    let double =
+        last_click.is_some_and(|(at, place)| now - at < 0.35 && place.distance(cursor) < 8.0);
+    *last_click = Some((now, cursor));
+    if world.hand.held.is_some() {
+        world.drop_held();
+        return;
+    }
+    let target = pick_object(world, (camera_view, camera_transform), cursor);
+    match target {
+        Some(id) => {
+            world.input.clicked = Some(id);
+            let kind = world.get(id).map(|object| object.kind);
+            if kind == Some(ObjectType::Citadel) {
+                world.inside_temple = Some(now);
+            } else if kind != Some(ObjectType::Highlight)
+                && !keys.pressed(KeyCode::ShiftLeft)
+                && !script_controls_camera(world)
+            {
+                world.pick_up(id);
+            }
+            if double && let Some(object) = world.get(id) {
+                let at = object.position;
+                world.double_click(at, true);
+            }
+        }
+        None => {
+            if double
+                && let Some(point) = ground
+                && !script_controls_camera(world)
+            {
+                world.double_click(point, false);
+            }
+        }
+    }
+}
+
+fn capture_frame(mut commands: Commands, capture: Option<ResMut<Capture>>) {
+    let Some(mut capture) = capture else {
+        return;
+    };
+    capture.frames += 1;
+    if capture.frames != 120 {
+        return;
+    }
+    let output = capture.output.clone();
+    commands
+        .spawn(bevy::render::view::screenshot::Screenshot::image(
+            capture.target.clone(),
+        ))
+        .observe(
+            move |captured: On<bevy::render::view::screenshot::ScreenshotCaptured>,
+                  mut exit: MessageWriter<AppExit>| {
+                match crate::land_view::write_png(&captured.image, &output) {
+                    Ok(()) => {
+                        eprintln!("Wrote {}", output.display());
+                        exit.write(AppExit::Success);
+                    }
+                    Err(error) => {
+                        eprintln!("{}: {error}", output.display());
+                        exit.write(AppExit::error());
+                    }
+                }
+            },
+        );
+}
+
+fn advance_scripts(mut game: ResMut<Game>, time: Res<Time>) {
+    if game.paused {
+        return;
+    }
+    let seconds = (time.delta_secs_f64()).min(0.25);
+    if let Err(error) = game.campaign.update(seconds) {
+        eprintln!("Campaign: {error}");
+    }
+}
+
+/// Moves rendered entities to where the scripts put their objects and draws
+/// objects that scripts created.
+#[allow(clippy::type_complexity)]
+fn sync_objects(
+    mut commands: Commands,
+    game: Res<Game>,
+    shapes: Res<Shapes>,
+    mut visuals: ResMut<Visuals>,
+    mut linked: Query<(
+        Entity,
+        &ScriptLink,
+        &mut Transform,
+        &mut Visibility,
+        Option<&VillagerMotion>,
+    )>,
+) {
+    if !visuals.linked {
+        return;
+    }
+    let world = game.campaign.world();
+    for (entity, link, mut transform, mut visibility, motion) in &mut linked {
+        let Some(object) = world.get(link.id).filter(|object| object.alive) else {
+            *visibility = Visibility::Hidden;
+            continue;
+        };
+        *visibility = Visibility::Inherited;
+        let target = world_position(object.position.to_array());
+        let moving = transform.translation.distance(target) > 0.01;
+        transform.translation = target;
+        transform.rotation =
+            link.base.rotation * Quat::from_rotation_y(-(object.angle - link.base_angle));
+        if let Some(motion) = motion {
+            let wanted = if moving || object.motion.is_some() {
+                VillagerMotion::Walk
+            } else {
+                VillagerMotion::Idle
+            };
+            if *motion != wanted {
+                commands.entity(entity).insert(wanted);
+            }
+        }
+    }
+    // Objects without a rendered body yet.
+    for object in world.objects.values() {
+        if !object.alive || visuals.by_object.contains_key(&object.id) {
+            continue;
+        }
+        let (mesh, material, lift) = match object.kind {
+            ObjectType::Villager | ObjectType::VillagerChild => {
+                (shapes.villager.0.clone(), shapes.villager.1.clone(), 1.4)
+            }
+            ObjectType::Creature | ObjectType::DumbCreature | ObjectType::FemaleCreature => {
+                (shapes.creature.0.clone(), shapes.creature.1.clone(), 7.0)
+            }
+            ObjectType::Highlight => {
+                let material =
+                    if object.subtype == 1 || object.highlight.is_some_and(|h| h.kind == 1) {
+                        shapes.highlight.1.clone()
+                    } else {
+                        shapes.silver.clone()
+                    };
+                (shapes.highlight.0.clone(), material, 3.0)
+            }
+            ObjectType::Rock | ObjectType::MobileStatic | ObjectType::MobileObject => {
+                (shapes.rock.0.clone(), shapes.rock.1.clone(), 1.5)
+            }
+            ObjectType::Animal => (shapes.animal.0.clone(), shapes.animal.1.clone(), 0.6),
+            _ => continue,
+        };
+        let entity = commands
+            .spawn((
+                Mesh3d(mesh),
+                MeshMaterial3d(material),
+                Transform::from_translation(
+                    world_position(object.position.to_array()) + Vec3::Y * lift,
+                ),
+                LandEntity,
+                ScriptLink {
+                    id: object.id,
+                    base: Transform::default(),
+                    base_angle: object.angle,
+                },
+            ))
+            .id();
+        visuals.by_object.insert(object.id, entity);
+    }
+}
+
+fn sync_camera(game: Res<Game>, mut view: Single<&mut Transform, With<Camera3d>>) {
+    let camera = &game.campaign.world().camera;
+    let position = world_position(camera.position.to_array());
+    let focus = world_position(camera.focus.to_array());
+    if position.distance(focus) > 0.01 {
+        **view = Transform::from_translation(position).looking_at(focus, Vec3::Y);
+    }
+}
+
+/// Drops the original text's formatting codes, such as `$m1` for a mouse
+/// button picture.
+fn display_text(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch == '$' && chars.peek().is_some_and(|c| c.is_ascii_alphabetic()) {
+            chars.next();
+            while chars.peek().is_some_and(|c| c.is_ascii_digit()) {
+                chars.next();
+            }
+            continue;
+        }
+        out.push(ch);
+    }
+    out.trim().to_owned()
+}
+
+fn speaker_name(narrator: &str) -> String {
+    let name = narrator
+        .trim_start_matches("HELP_TEXT_NARRATOR_")
+        .replace('_', " ")
+        .to_lowercase();
+    let mut chars = name.chars();
+    chars
+        .next()
+        .map(|first| first.to_uppercase().chain(chars).collect())
+        .unwrap_or_default()
+}
+
+#[allow(clippy::type_complexity)]
+fn draw_ui(
+    game: Res<Game>,
+    mut dialogue: Single<
+        &mut Visibility,
+        (
+            With<DialogueBox>,
+            Without<Widescreen>,
+            Without<TempleOverlay>,
+        ),
+    >,
+    mut speaker: Single<
+        &mut Text,
+        (
+            With<DialogueSpeaker>,
+            Without<DialogueText>,
+            Without<Caption>,
+            Without<StatusLine>,
+        ),
+    >,
+    mut line: Single<
+        &mut Text,
+        (
+            With<DialogueText>,
+            Without<DialogueSpeaker>,
+            Without<Caption>,
+            Without<StatusLine>,
+        ),
+    >,
+    mut caption: Single<
+        &mut Text,
+        (
+            With<Caption>,
+            Without<DialogueText>,
+            Without<DialogueSpeaker>,
+            Without<StatusLine>,
+        ),
+    >,
+    mut status: Single<
+        &mut Text,
+        (
+            With<StatusLine>,
+            Without<Caption>,
+            Without<DialogueText>,
+            Without<DialogueSpeaker>,
+        ),
+    >,
+    mut bars: Query<
+        &mut Visibility,
+        (
+            With<Widescreen>,
+            Without<DialogueBox>,
+            Without<TempleOverlay>,
+        ),
+    >,
+    mut curtain: Single<&mut BackgroundColor, With<FadeCurtain>>,
+    mut temple: Single<
+        &mut Visibility,
+        (
+            With<TempleOverlay>,
+            Without<DialogueBox>,
+            Without<Widescreen>,
+        ),
+    >,
+) {
+    let host = &game.campaign.host;
+    let world = &host.world;
+    match &world.dialogue.line {
+        Some(current) if !current.read || !host.line_finished() => {
+            let (who, text) = match &current.temporary {
+                Some(text) => (String::new(), text.clone()),
+                None => host.text.get(current.text).map_or_else(
+                    || (String::new(), format!("<text {}>", current.text)),
+                    |entry| (speaker_name(&entry.narrator), entry.text.clone()),
+                ),
+            };
+            **dialogue = Visibility::Visible;
+            speaker.0 = who;
+            line.0 = display_text(&text);
+        }
+        _ => **dialogue = Visibility::Hidden,
+    }
+    caption.0 = world
+        .screen_texts
+        .iter()
+        .map(|text| display_text(&host.text_of(text.text)))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let challenges: Vec<String> = world
+        .challenges
+        .iter()
+        .filter_map(|challenge| {
+            host.text
+                .get(challenge.title)
+                .map(|entry| display_text(&entry.text))
+        })
+        .collect();
+    status.0 = format!(
+        "{}   {}{}\nWASD pan | Q/E or right drag rotate | R/F tilt | wheel zoom | click act | Shift+click look | T throw | Space next line | P pause",
+        world.land_name,
+        if challenges.is_empty() {
+            String::new()
+        } else {
+            format!("Challenges: {}", challenges.join(", "))
+        },
+        if game.paused { "   [paused]" } else { "" },
+    );
+    for mut bar in &mut bars {
+        *bar = if world.camera.widescreen {
+            Visibility::Visible
+        } else {
+            Visibility::Hidden
+        };
+    }
+    let level = world.fade.level(world.time).clamp(0.0, 1.0);
+    let [r, g, b] = world.fade.colour;
+    curtain.0 = if world.movie.is_some() {
+        Color::BLACK
+    } else {
+        Color::srgba(r, g, b, level)
+    };
+    if let Some((movie, _)) = world.movie {
+        caption.0 = format!("[ movie {movie} ]");
+    }
+    **temple = if world.inside_temple.is_some() {
+        Visibility::Visible
+    } else {
+        Visibility::Hidden
+    };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn drops_formatting_codes() {
+        assert_eq!(
+            display_text("Hold the button to rotate. $m1"),
+            "Hold the button to rotate."
+        );
+        assert_eq!(display_text("keys $m15 $m7 $m8"), "keys");
+        assert_eq!(
+            speaker_name("HELP_TEXT_NARRATOR_GOOD_SPIRIT"),
+            "Good spirit"
+        );
+    }
+}
