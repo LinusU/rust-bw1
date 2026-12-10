@@ -104,7 +104,7 @@ impl CameraPose {
     }
 }
 
-fn world_position([x, y, z]: [f32; 3]) -> Vec3 {
+pub(crate) fn world_position([x, y, z]: [f32; 3]) -> Vec3 {
     Vec3::new(x, y, -z)
 }
 
@@ -329,35 +329,15 @@ fn setup_land(
     mut images: ResMut<Assets<Image>>,
     mut inverse_binds: ResMut<Assets<SkinnedMeshInverseBindposes>>,
 ) {
-    let mut terrain_collider = capture.is_none().then(TerrainColliderBuilder::default);
-    for block in &source.landscape.blocks {
-        let texture = images.add(block_texture(&source.landscape, block));
-        let mesh = block_mesh(&source.landscape, block);
-        if let Some(terrain_collider) = &mut terrain_collider {
-            terrain_collider.add_block(&mesh);
-        }
-        commands.spawn((
-            Mesh3d(meshes.add(mesh)),
-            MeshMaterial3d(surfaces.add(LandSurface {
-                base: StandardMaterial {
-                    base_color_texture: Some(texture),
-                    perceptual_roughness: 1.0,
-                    reflectance: 0.0,
-                    ..default()
-                },
-                extension: WaterSurface::new(false, &clock),
-            })),
-        ));
-    }
-    if let Some(collider) = terrain_collider.and_then(TerrainColliderBuilder::build) {
-        commands.spawn((
-            RigidBody::Static,
-            collider,
-            TerrainGround,
-            Friction::new(0.82),
-            Transform::IDENTITY,
-        ));
-    }
+    spawn_terrain(
+        &mut commands,
+        &source.landscape,
+        &mut meshes,
+        &mut surfaces,
+        &mut images,
+        &clock,
+        capture.is_none(),
+    );
     if let Some(props) = source.props.take() {
         let obstacles = props.spawn(
             &mut commands,
@@ -371,14 +351,6 @@ fn setup_land(
         }
     }
     commands.remove_resource::<TerrainSource>();
-    commands.spawn((
-        Mesh3d(meshes.add(Plane3d::default().mesh().size(24_000.0, 24_000.0))),
-        MeshMaterial3d(surfaces.add(LandSurface {
-            base: StandardMaterial::default(),
-            extension: WaterSurface::new(true, &clock),
-        })),
-        Transform::from_xyz(2560.0, -0.06, -2560.0),
-    ));
 
     let (pose, target, fov) = if let Some(mut capture) = capture {
         let [width, height] = capture.frame.resolution;
@@ -418,6 +390,70 @@ fn setup_land(
         DebandDither::Disabled,
         pose,
     ));
+}
+
+/// Spawns the land's terrain blocks, the sea around them and, with
+/// `collide`, the terrain collider. Returns the spawned entities.
+pub(crate) fn spawn_terrain(
+    commands: &mut Commands,
+    landscape: &Landscape,
+    meshes: &mut Assets<Mesh>,
+    surfaces: &mut Assets<LandSurface>,
+    images: &mut Assets<Image>,
+    clock: &SceneClock,
+    collide: bool,
+) -> Vec<Entity> {
+    let mut entities = Vec::new();
+    let mut terrain_collider = collide.then(TerrainColliderBuilder::default);
+    for block in &landscape.blocks {
+        let texture = images.add(block_texture(landscape, block));
+        let mesh = block_mesh(landscape, block);
+        if let Some(terrain_collider) = &mut terrain_collider {
+            terrain_collider.add_block(&mesh);
+        }
+        entities.push(
+            commands
+                .spawn((
+                    Mesh3d(meshes.add(mesh)),
+                    MeshMaterial3d(surfaces.add(LandSurface {
+                        base: StandardMaterial {
+                            base_color_texture: Some(texture),
+                            perceptual_roughness: 1.0,
+                            reflectance: 0.0,
+                            ..default()
+                        },
+                        extension: WaterSurface::new(false, clock),
+                    })),
+                ))
+                .id(),
+        );
+    }
+    if let Some(collider) = terrain_collider.and_then(TerrainColliderBuilder::build) {
+        entities.push(
+            commands
+                .spawn((
+                    RigidBody::Static,
+                    collider,
+                    TerrainGround,
+                    Friction::new(0.82),
+                    Transform::IDENTITY,
+                ))
+                .id(),
+        );
+    }
+    entities.push(
+        commands
+            .spawn((
+                Mesh3d(meshes.add(Plane3d::default().mesh().size(24_000.0, 24_000.0))),
+                MeshMaterial3d(surfaces.add(LandSurface {
+                    base: StandardMaterial::default(),
+                    extension: WaterSurface::new(true, clock),
+                })),
+                Transform::from_xyz(2560.0, -0.06, -2560.0),
+            ))
+            .id(),
+    );
+    entities
 }
 
 fn capture_frame(
