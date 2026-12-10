@@ -484,6 +484,7 @@ enum Rule {
         beams: usize,
         joints: usize,
         wander: f32,
+        twists: f32,
         speed: f32,
         width: f32,
     },
@@ -784,6 +785,7 @@ fn compile(file: &EffectFile) -> EffectKind {
                 beams: n("NumBeams", 1.0).clamp(1.0, 8.0) as usize,
                 joints: n("MaxJointsPerFork", 20.0).clamp(2.0, 32.0) as usize,
                 wander: n("RandomFrac", 1.0),
+                twists: n("WiggleFreq", 1.0),
                 speed: n("WiggleSpeed", 1.0),
                 width: n("ForkScaleMax", 1.0),
             },
@@ -1640,6 +1642,7 @@ impl Effect {
                         beams,
                         joints,
                         wander,
+                        twists,
                         speed,
                         width,
                     } => {
@@ -1665,7 +1668,7 @@ impl Effect {
                             let points = (0..=joints)
                                 .map(|joint| {
                                     let t = joint as f32 / joints as f32;
-                                    let phase = turn + t * 9.0 + self.age * speed;
+                                    let phase = turn + t * twists + self.age * speed;
                                     let swell = (t * std::f32::consts::PI).sin() * wander;
                                     from.lerp(to, t)
                                         + (side * phase.cos() + up * phase.sin()) * swell
