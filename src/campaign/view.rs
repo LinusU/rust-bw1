@@ -631,6 +631,10 @@ fn player_hand(
         game.paused = !game.paused;
     }
     let world = &mut game.campaign.host.world;
+    world.input.keys = keys
+        .get_pressed()
+        .filter_map(|key| scan_code(*key))
+        .collect();
     if keys.just_pressed(KeyCode::Space) || keys.just_pressed(KeyCode::Enter) {
         if let Some(line) = &mut world.dialogue.line {
             line.read = true;
@@ -1062,4 +1066,63 @@ mod tests {
             "Good spirit"
         );
     }
+}
+
+/// The DirectInput scan code scripts use for `key`, for `KEY_DOWN`.
+fn scan_code(key: KeyCode) -> Option<i32> {
+    use KeyCode::*;
+    const LETTERS: [(KeyCode, i32); 26] = [
+        (KeyQ, 16),
+        (KeyW, 17),
+        (KeyE, 18),
+        (KeyR, 19),
+        (KeyT, 20),
+        (KeyY, 21),
+        (KeyU, 22),
+        (KeyI, 23),
+        (KeyO, 24),
+        (KeyP, 25),
+        (KeyA, 30),
+        (KeyS, 31),
+        (KeyD, 32),
+        (KeyF, 33),
+        (KeyG, 34),
+        (KeyH, 35),
+        (KeyJ, 36),
+        (KeyK, 37),
+        (KeyL, 38),
+        (KeyZ, 44),
+        (KeyX, 45),
+        (KeyC, 46),
+        (KeyV, 47),
+        (KeyB, 48),
+        (KeyN, 49),
+        (KeyM, 50),
+    ];
+    const DIGITS: [KeyCode; 10] = [
+        Digit1, Digit2, Digit3, Digit4, Digit5, Digit6, Digit7, Digit8, Digit9, Digit0,
+    ];
+    if let Some((_, code)) = LETTERS.iter().find(|(k, _)| *k == key) {
+        return Some(*code);
+    }
+    if let Some(index) = DIGITS.iter().position(|k| *k == key) {
+        return Some(2 + index as i32);
+    }
+    Some(match key {
+        Escape => 1,
+        Backspace => 14,
+        Tab => 15,
+        Enter => 28,
+        ControlLeft => 29,
+        ShiftLeft => 42,
+        ShiftRight => 54,
+        AltLeft => 56,
+        Space => 57,
+        F1 => 59,
+        ArrowUp => 200,
+        ArrowLeft => 203,
+        ArrowRight => 205,
+        ArrowDown => 208,
+        _ => return None,
+    })
 }
