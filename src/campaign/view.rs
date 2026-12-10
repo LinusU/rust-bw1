@@ -662,7 +662,7 @@ fn player_hand(
     if keys.just_pressed(KeyCode::KeyL) {
         world.toggle_leash();
     }
-    if keys.just_pressed(KeyCode::KeyF) {
+    if keys.just_pressed(KeyCode::KeyB) {
         world.punch();
     }
     if let Some(id) = world.hand.locked {
@@ -1003,7 +1003,7 @@ fn draw_ui(
         })
         .collect();
     status.0 = format!(
-        "{}   {}{}\nWASD pan | Q/E or right drag rotate | R/F tilt | wheel zoom | click act | Shift+click look | T throw | Space next line | P pause",
+        "{}   {}{}\nWASD pan | Q/E or right drag rotate | R/F tilt | wheel zoom | click act | Shift+click look | T throw | L leash | B punch | Space next line | P pause",
         world.land_name,
         if challenges.is_empty() {
             String::new()
