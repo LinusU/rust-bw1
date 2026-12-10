@@ -35,6 +35,8 @@ pub enum Action {
     Pitch(f32),
     Zoom(f32),
     DoubleClick(Vec3),
+    EnterTemple,
+    LeaveTemple,
 }
 
 impl Autoplayer {
@@ -93,6 +95,11 @@ impl Autoplayer {
                             double_click = true
                         }
                         _ => {}
+                    },
+                    "INSIDE_TEMPLE" => match world.inside_temple {
+                        None => actions.push(Action::EnterTemple),
+                        Some(since) if now - since > 8.0 => actions.push(Action::LeaveTemple),
+                        Some(_) => {}
                     },
                     "GAME_THING_CLICKED" => {
                         let id = args[0].object();
@@ -180,6 +187,14 @@ impl Autoplayer {
                 Action::Rotate(degrees) => host.world.rotate_camera(*degrees),
                 Action::Pitch(degrees) => host.world.pitch_camera(*degrees),
                 Action::Zoom(distance) => host.world.zoom_camera(*distance),
+                Action::EnterTemple => {
+                    host.world.inside_temple = Some(now);
+                    self.note(&Some("enter the temple".into()));
+                }
+                Action::LeaveTemple => {
+                    host.world.inside_temple = None;
+                    self.note(&Some("leave the temple".into()));
+                }
                 Action::DoubleClick(at) => {
                     host.world.double_click(*at, false);
                     self.note(&Some(format!("double click {at}")));

@@ -371,6 +371,8 @@ pub struct World {
     pub creature: Option<u32>,
     /// When the current hand demonstration ends.
     pub hand_demo_until: f64,
+    /// When the player went into their temple, if they are inside.
+    pub inside_temple: Option<f64>,
     /// Running totals of player camera input, read with `GET_TOTAL_EVENTS`.
     pub events: std::collections::HashMap<i32, f32>,
     pub log: Vec<String>,
@@ -431,6 +433,7 @@ impl World {
             interaction: 0,
             creature: None,
             hand_demo_until: 0.0,
+            inside_temple: None,
             events: Default::default(),
             log: Vec::new(),
             verbose: false,

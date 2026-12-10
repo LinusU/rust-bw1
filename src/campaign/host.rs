@@ -1058,6 +1058,7 @@ impl CampaignHost {
             | "SET_CAN_BUILD_WORSHIPSITE"
             | "SET_MAGIC_PROPERTIES"
             | "SET_MAGIC_RADIUS" => vec![],
+            "INSIDE_TEMPLE" => boolean(world.inside_temple.is_some()),
             "GET_TOTAL_EVENTS" => float(world.events.get(&a[0].int()).copied().unwrap_or(0.0)),
             "GET_ACTION_COUNT" => float(0.0),
             "GET_DEAD_LIVING" => object(0),
