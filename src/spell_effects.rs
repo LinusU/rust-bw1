@@ -70,6 +70,8 @@ impl Class {
 struct EffectFile {
     initially_created: Vec<usize>,
     max_age: f32,
+    /// Whether it vanishes at once when closed down.
+    delete_on_close: bool,
     classes: Vec<Class>,
 }
 
@@ -140,6 +142,10 @@ fn parse_effect(text: &str) -> EffectFile {
     EffectFile {
         initially_created,
         max_age,
+        delete_on_close: matches!(
+            header.get("DeleteOnCloseDown"),
+            Some(Prop::Number(flag)) if *flag != 0.0
+        ),
         classes,
     }
 }
@@ -549,6 +555,7 @@ struct RuleEntry {
 pub struct EffectKind {
     initially_created: Vec<usize>,
     max_age: f32,
+    delete_on_close: bool,
     creators: Vec<Creator>,
     rules: Vec<RuleEntry>,
 }
@@ -874,6 +881,7 @@ fn compile(file: &EffectFile) -> EffectKind {
     EffectKind {
         initially_created: file.initially_created.clone(),
         max_age: file.max_age,
+        delete_on_close: file.delete_on_close,
         creators,
         rules,
     }
@@ -1083,6 +1091,9 @@ impl Effect {
     /// Starts the effect's wind-down; it finishes once its atoms are gone.
     pub fn close_down(&mut self) {
         self.closed.get_or_insert(self.age);
+        if self.kind.delete_on_close {
+            self.collections.clear();
+        }
     }
 
     pub fn is_closing(&self) -> bool {
@@ -2115,6 +2126,21 @@ ENDCLASS
         }
         assert_eq!(effect.draws().count(), 0);
         assert!(effect.finished());
+    }
+
+    #[test]
+    fn an_effect_deleted_on_close_down_vanishes_at_once() {
+        let text = TWO_LEVELS.replace(
+            "BEGINPROPERTIES\nPROPERTY InitiallyCreated",
+            "BEGINPROPERTIES\nPROPERTY DeleteOnCloseDown BOOL 1\nPROPERTY InitiallyCreated",
+        );
+        let kind = Arc::new(compile(&parse_effect(&text)));
+        let mut effect = Effect::new(kind, Vec3::ZERO, 1);
+        effect.update(0.1, &|_, _| 0.0);
+        effect.update(0.1, &|_, _| 0.0);
+        assert_eq!(effect.draws().count(), 1);
+        effect.close_down();
+        assert_eq!(effect.draws().count(), 0);
     }
 }
 
