@@ -624,6 +624,7 @@ fn player_hand(
     window: Single<&Window, With<PrimaryWindow>>,
     camera: Single<(&Camera, &GlobalTransform)>,
     mut last_click: Local<Option<(f64, Vec2)>>,
+    mut last_hand: Local<Option<bevy::math::Vec3>>,
     mut hand: Single<(&mut Transform, &mut Visibility), With<HandMarker>>,
 ) {
     if keys.just_pressed(KeyCode::KeyP) {
@@ -658,6 +659,21 @@ fn player_hand(
     } else {
         *hand.1 = Visibility::Hidden;
     }
+    if let Some(id) = world.hand.locked {
+        if keys.just_pressed(KeyCode::KeyX) {
+            world.interact(-1.0);
+        } else if buttons.pressed(MouseButton::Left)
+            && let Some(point) = ground
+            && point.distance(world.position(id)) < 12.0
+            && last_hand.is_some_and(|last| last.distance(point) > 0.2)
+        {
+            world.interact(0.5);
+        }
+        if keys.just_pressed(KeyCode::Escape) {
+            world.hand.locked = None;
+        }
+    }
+    *last_hand = ground;
     if !buttons.just_pressed(MouseButton::Left) && !keys.just_pressed(KeyCode::KeyT) {
         return;
     }
@@ -684,9 +700,11 @@ fn player_hand(
     let target = pick_object(world, (camera_view, camera_transform), cursor);
     match target {
         Some(id) => {
-            world.input.clicked = Some(id);
+            world.click(id);
             let kind = world.get(id).map(|object| object.kind);
-            if kind == Some(ObjectType::Citadel) {
+            if world.hand.locked.is_some() {
+                // Locked onto the creature: drag to stroke, X to slap.
+            } else if kind == Some(ObjectType::Citadel) {
                 world.inside_temple = Some(now);
             } else if kind != Some(ObjectType::Highlight)
                 && !keys.pressed(KeyCode::ShiftLeft)

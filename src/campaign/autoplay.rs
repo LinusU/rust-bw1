@@ -49,6 +49,8 @@ pub enum Action {
     Impress(u32),
     /// Move the empty hand over a place.
     Hover(Vec3),
+    /// Stroke the creature the hand is locked onto.
+    Stroke,
 }
 
 impl Autoplayer {
@@ -82,6 +84,8 @@ impl Autoplayer {
         let mut pick_ups: Vec<u32> = Vec::new();
         let mut receptacle: Option<Vec3> = None;
         let mut click_candidates: Vec<u32> = Vec::new();
+        let mut stroke = false;
+        let mut hold_lock = false;
         // Act on what the storyline's tasks wait for, the most recently
         // started first.
         let calls = focus
@@ -141,6 +145,17 @@ impl Autoplayer {
                         }
                         _ => {}
                     },
+                    "IS_LOCKED_INTERACTION" => {
+                        if world.hand.locked == Some(args[0].object()) {
+                            // Hold on: clicking anything else lets go.
+                            hold_lock = true;
+                        } else {
+                            click_candidates.push(args[0].object());
+                        }
+                    }
+                    "GET_INTERACTION_MAGNITUDE" if world.hand.locked == Some(args[0].object()) => {
+                        stroke = true;
+                    }
                     // A puzzle object that reports what rests on it.
                     "OBJECT_INFO_BITS" if held.is_some() => {
                         let at = world.position(args[0].object());
@@ -185,8 +200,11 @@ impl Autoplayer {
                     count => count + 1,
                 },
             );
-        if let Some(id) = click {
+        if let Some(id) = click.filter(|_| !hold_lock) {
             actions.push(Action::Click(id));
+        }
+        if stroke {
+            actions.push(Action::Stroke);
         }
         // Pick up one thing, preferring what has been tried least: a script
         // may watch several objects when only one of them is wanted.
@@ -284,7 +302,7 @@ impl Autoplayer {
                     }
                 }
                 Action::Click(id) => {
-                    host.world.input.clicked = Some(*id);
+                    host.world.click(*id);
                     let count = self.clicks.get(id).map_or(0, |(_, count)| *count);
                     self.clicks.insert(*id, (now, count + 1));
                     self.note(
@@ -324,6 +342,7 @@ impl Autoplayer {
                 Action::Rotate(degrees) => host.world.rotate_camera(*degrees),
                 Action::Pitch(degrees) => host.world.pitch_camera(*degrees),
                 Action::Zoom(distance) => host.world.zoom_camera(*distance),
+                Action::Stroke => host.world.interact(0.5),
                 Action::Hover(at) => {
                     let hand = &mut host.world.hand;
                     hand.position += (*at - hand.position).clamp_length_max(25.0);

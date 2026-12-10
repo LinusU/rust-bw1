@@ -195,7 +195,14 @@ pub fn call(
         "IS_FIGHTING" => vec![Value::Bool(false)],
         "GET_CREATURE_FIGHT_ACTION" => vec![Value::Float(0.0)],
         "CREATURE_FIGHT_QUEUE_HITS" => vec![Value::Float(0.0)],
-        "GET_DESIRE" | "GET_INTERACTION_MAGNITUDE" => vec![Value::Float(0.0)],
+        "GET_DESIRE" => vec![Value::Float(0.0)],
+        "GET_INTERACTION_MAGNITUDE" => {
+            let magnitude = world
+                .get(a[0].object())
+                .and_then(|o| o.properties.get(&super::world::INTERACTION).copied())
+                .unwrap_or(0.0);
+            vec![Value::Float(magnitude)]
+        }
         "GET_TARGET_OBJECT" => vec![Value::Object(0)],
         "IS_LEASHED" => {
             let leashed = world

@@ -1102,7 +1102,9 @@ impl CampaignHost {
                 0
             }),
             "GET_HAND_STATE" => float(world.hand.held.is_some() as u8 as f32),
-            "IS_LOCKED_INTERACTION" => boolean(false),
+            "IS_LOCKED_INTERACTION" => {
+                boolean(world.hand.locked.is_some_and(|id| id == a[0].object()))
+            }
             "SET_INTERFACE_INTERACTION"
             | "SET_INTERFACE_CITADEL"
             | "ENABLE_DISABLE_MUSIC"

@@ -343,6 +343,8 @@ pub struct Hand {
     /// Object the hand most recently released, for `GET_OBJECT_DROPPED`
     /// style checks.
     pub dropped: Option<u32>,
+    /// The creature the hand is locked onto to stroke or slap it.
+    pub locked: Option<u32>,
 }
 
 pub struct World {
@@ -389,6 +391,10 @@ pub const PLAYER: usize = 1;
 pub const IMPRESS_RADIUS: f32 = 160.0;
 /// The belief a town needs in a player before it worships them.
 pub const CONVERSION_BELIEF: f32 = 100.0;
+
+/// Property slot holding how the creature was last stroked (positive) or
+/// slapped (negative).
+pub const INTERACTION: i32 = 2004;
 
 /// Mobile static subtypes of the gate stones, in plinth bit order. The
 /// uncarved quarry rock, 50, becomes the third stone once carved.
@@ -439,6 +445,7 @@ impl World {
                 position: Vec3::ZERO,
                 held: None,
                 dropped: None,
+                locked: None,
             },
             input: Input::default(),
             challenges: Vec::new(),
@@ -807,6 +814,25 @@ impl World {
         let length = (offset.length() - distance).clamp(10.0, 2000.0);
         camera.position = camera.focus + offset.normalize_or(Vec3::Y) * length;
         self.add_event(event::ZOOM, distance);
+    }
+
+    /// The player clicks an object. Clicking their creature locks the hand
+    /// onto it, ready to stroke or slap; clicking anything else lets go.
+    pub fn click(&mut self, id: u32) {
+        self.input.clicked = Some(id);
+        self.hand.locked = (Some(id) == self.creature).then_some(id);
+    }
+
+    /// Strokes (positive) or slaps (negative) the creature the hand is
+    /// locked onto.
+    pub fn interact(&mut self, magnitude: f32) {
+        if let Some(id) = self.hand.locked
+            && let Some(creature) = self.get_mut(id)
+        {
+            creature
+                .properties
+                .insert(INTERACTION, magnitude.clamp(-1.0, 1.0));
+        }
     }
 
     /// The player double-clicks to send the camera to a place.
