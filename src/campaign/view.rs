@@ -668,6 +668,16 @@ fn player_hand(
     if let Some(id) = world.hand.locked {
         if keys.just_pressed(KeyCode::KeyX) {
             world.interact(-1.0);
+        } else if world.is_pullable(id) {
+            // Drag the hand towards the camera to pull the thing up.
+            if buttons.pressed(MouseButton::Left)
+                && let (Some(point), Some(last)) = (ground, *last_hand)
+            {
+                let toward_camera = (world.camera.position - world.position(id))
+                    .with_y(0.0)
+                    .normalize_or_zero();
+                world.pull(((point - last).dot(toward_camera) * 2.0).max(0.0));
+            }
         } else if buttons.pressed(MouseButton::Left)
             && let Some(point) = ground
             && point.distance(world.position(id)) < 12.0

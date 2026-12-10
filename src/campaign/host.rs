@@ -28,6 +28,7 @@ pub mod property {
     pub const THING_TYPE: i32 = 14;
     pub const AGE: i32 = 16;
     pub const HEIGHT: i32 = 19;
+    pub const MAX_HEIGHT: i32 = 20;
     pub const PLAYER: i32 = 21;
     pub const BUILT: i32 = 22;
     pub const X: i32 = 23;
@@ -133,7 +134,7 @@ impl CampaignHost {
         }
     }
 
-    fn property(&self, prop: i32, id: u32) -> f32 {
+    pub fn property(&self, prop: i32, id: u32) -> f32 {
         use property::*;
         let world = &self.world;
         let Some(object) = world.get(id) else {
@@ -160,6 +161,11 @@ impl CampaignHost {
                 .copied()
                 .unwrap_or(object.scale * 10.0),
             CAN_GO_THROUGH_VORTEX => object.properties.get(&prop).copied().unwrap_or(1.0),
+            MAX_HEIGHT => object
+                .properties
+                .get(&prop)
+                .copied()
+                .unwrap_or(super::world::PULL_TOP),
             RUNNING_SPEED | DEFAULT_SPEED => object
                 .properties
                 .get(&prop)
@@ -1115,9 +1121,7 @@ impl CampaignHost {
                 0
             }),
             "GET_HAND_STATE" => float(world.hand.held.is_some() as u8 as f32),
-            "IS_LOCKED_INTERACTION" => {
-                boolean(world.hand.locked.is_some_and(|id| id == a[0].object()))
-            }
+            "IS_LOCKED_INTERACTION" => boolean(world.is_held_interaction(a[0].object())),
             "SET_INTERFACE_INTERACTION"
             | "SET_INTERFACE_CITADEL"
             | "ENABLE_DISABLE_MUSIC"

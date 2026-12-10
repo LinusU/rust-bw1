@@ -434,6 +434,21 @@ pub const BLOW: f32 = 0.08;
 /// A fighter this weak has lost.
 pub const BEATEN: f32 = 0.1;
 
+/// Property holding how far a pullable thing stands out of the ground.
+pub const PULL_HEIGHT: i32 = 19;
+/// Property holding how far it can be pulled.
+pub const PULL_MAX_HEIGHT: i32 = 20;
+/// Property slot holding what a creature pulls up and holds.
+pub const PULLING: i32 = 2007;
+/// How close a creature must stand to pull something up.
+pub const PULL_REACH: f32 = 15.0;
+/// How fast a creature pulls, in height per second.
+pub const CREATURE_PULL: f32 = 40.0;
+/// How fast a released totem sinks, in height per second.
+pub const SINK: f32 = 10.0;
+/// How far a pullable thing can be pulled when no script says.
+pub const PULL_TOP: f32 = 100.0;
+
 /// How fast thrown objects fall, in game units per second squared.
 pub const GRAVITY: f32 = 30.0;
 /// Property slot holding what a thrown object was aimed at.
@@ -979,7 +994,13 @@ impl World {
     pub fn click(&mut self, id: u32) -> bool {
         use super::creature::{LEASHED_TO, LEASHED_TO_HAND};
         self.input.clicked = Some(id);
-        self.hand.locked = (Some(id) == self.creature).then_some(id);
+        self.hand.locked = (Some(id) == self.creature || self.is_pullable(id)).then_some(id);
+        // The creature lets go of whatever it held up when the hand takes it.
+        if Some(id) == self.creature
+            && let Some(creature) = self.get_mut(id)
+        {
+            creature.properties.remove(&PULLING);
+        }
         let Some(creature) = self.creature.filter(|creature| *creature != id) else {
             return false;
         };
@@ -1012,6 +1033,95 @@ impl World {
             creature
                 .properties
                 .insert(INTERACTION, magnitude.clamp(-1.0, 1.0));
+        }
+    }
+
+    /// Whether the hand can grab `id` and pull it out of the ground, as
+    /// with totems.
+    pub fn is_pullable(&self, id: u32) -> bool {
+        self.get(id).is_some_and(|o| o.kind == ObjectType::Totem)
+    }
+
+    /// Whether the hand or a creature holds `id`.
+    pub fn is_held_interaction(&self, id: u32) -> bool {
+        self.hand.locked == Some(id) || self.creature_pulling(id).is_some()
+    }
+
+    /// The creature pulling up and holding `id`, if one is.
+    fn creature_pulling(&self, id: u32) -> Option<u32> {
+        self.objects
+            .values()
+            .find(|o| {
+                o.alive
+                    && o.kind == ObjectType::Creature
+                    && o.properties.get(&PULLING) == Some(&(id as f32))
+            })
+            .map(|o| o.id)
+    }
+
+    /// Creatures next to what they were told to pull up raise it; what
+    /// nobody holds sinks back into the ground.
+    fn update_pulling(&mut self, seconds: f32) {
+        let sinking: Vec<u32> = self
+            .objects
+            .values()
+            .filter(|o| o.alive && o.kind == ObjectType::Totem)
+            .map(|o| o.id)
+            .filter(|id| !self.is_held_interaction(*id))
+            .collect();
+        for id in sinking {
+            if let Some(height) = self
+                .get_mut(id)
+                .and_then(|o| o.properties.get_mut(&PULL_HEIGHT))
+            {
+                *height = (*height - SINK * seconds).max(0.0);
+            }
+        }
+        let pulls: Vec<(u32, u32)> = self
+            .objects
+            .values()
+            .filter(|o| o.alive && o.kind == ObjectType::Creature)
+            .filter_map(|o| Some((o.id, *o.properties.get(&PULLING)? as u32)))
+            .collect();
+        for (creature, target) in pulls {
+            let at = self.position(target);
+            if self.position(creature).distance(at) > PULL_REACH {
+                if let Some(object) = self.get_mut(creature)
+                    && object.motion.is_none()
+                {
+                    object.motion = Some(Motion {
+                        target: at,
+                        radius: PULL_REACH * 0.5,
+                        speed: object.kind.speed(),
+                    });
+                }
+                continue;
+            }
+            if let Some(object) = self.get_mut(target) {
+                let top = object
+                    .properties
+                    .get(&PULL_MAX_HEIGHT)
+                    .copied()
+                    .unwrap_or(PULL_TOP);
+                let height = object.properties.entry(PULL_HEIGHT).or_insert(0.0);
+                *height = (*height + CREATURE_PULL * seconds).min(top);
+            }
+        }
+    }
+
+    /// Pulls what the hand is locked onto up out of the ground.
+    pub fn pull(&mut self, amount: f32) {
+        let Some(id) = self.hand.locked.filter(|id| self.is_pullable(*id)) else {
+            return;
+        };
+        if let Some(object) = self.get_mut(id) {
+            let top = object
+                .properties
+                .get(&PULL_MAX_HEIGHT)
+                .copied()
+                .unwrap_or(PULL_TOP);
+            let height = object.properties.entry(PULL_HEIGHT).or_insert(0.0);
+            *height = (*height + amount).min(top);
         }
     }
 
@@ -1155,6 +1265,7 @@ impl World {
                 == Some(&super::creature::LEASHED_TO_HAND)
             && object.velocity == Vec3::ZERO
             && !object.properties.contains_key(&FETCHING)
+            && !object.properties.contains_key(&PULLING)
             && object.position.distance(hand) > LEASH_SLACK
             && object.position.distance(hand) < LEASH_REACH
         {
@@ -1165,6 +1276,7 @@ impl World {
             });
         }
         self.update_fights(seconds);
+        self.update_pulling(seconds);
         let mut flocks: Vec<(u32, Vec3)> = Vec::new();
         let mut landings: Vec<(Vec3, f32)> = Vec::new();
         let mut knocked: Vec<(u32, Vec3)> = Vec::new();

@@ -25,6 +25,8 @@ pub const DEV_STAGE: i32 = 2002;
 pub const ACTION: i32 = 2003;
 /// The creature action that starts a fight with another creature.
 pub const FIGHT: i32 = 21;
+/// The creature action that pulls a buried thing up and holds it there.
+pub const PULL_UP: i32 = 56;
 /// The creature action that throws one object at another.
 pub const THROW: i32 = 15;
 
@@ -116,6 +118,15 @@ pub fn call(
                 (a[0].object(), a[1].int(), a[2].object(), a[3].object());
             if action == FIGHT && target != 0 {
                 world.start_fight(creature, target);
+            }
+            if let Some(object) = world.get_mut(creature) {
+                if action == PULL_UP && target != 0 {
+                    object
+                        .properties
+                        .insert(super::world::PULLING, target as f32);
+                } else {
+                    object.properties.remove(&super::world::PULLING);
+                }
             }
             if action == THROW && target != 0 && with != 0 {
                 // Throw `target` at `with`.
