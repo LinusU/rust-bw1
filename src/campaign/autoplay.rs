@@ -79,6 +79,8 @@ pub enum Action {
     Stroke,
     /// Have the creature land a blow in its fight.
     Punch,
+    /// Pull up what the hand is locked onto.
+    Pull,
     /// Put the leash on the creature, or take it off.
     Leash,
     /// Tie the leash to an object.
@@ -128,12 +130,27 @@ impl Autoplayer {
         let mut click_candidates: Vec<u32> = Vec::new();
         let mut stroke = false;
         let mut punch = false;
+        let mut pull: Option<u32> = None;
+        let mut pullables: Vec<u32> = Vec::new();
+        let mut watched_locks: Vec<u32> = Vec::new();
         let mut rung: Vec<u32> = Vec::new();
         let mut hold_lock = false;
         // What the hand, holding the leash, tells the creature to fetch.
         let mut leash_click: Option<u32> = None;
         // Act on what the storyline's tasks wait for, the most recently
         // started first.
+        // Things a task does nothing but wait for the creature to hold;
+        // others only check it as part of something else.
+        let wanted_in_creature_hand: Vec<u32> = focus
+            .iter()
+            .filter_map(|task| host.polls.get(task))
+            .filter_map(|polls| match polls.as_slice() {
+                [(index, args)] if NATIVES[*index].name == "IN_CREATURE_HAND" => {
+                    Some(args[0].object())
+                }
+                _ => None,
+            })
+            .collect();
         let calls = focus
             .iter()
             .rev()
@@ -231,7 +248,10 @@ impl Autoplayer {
                         _ => {}
                     },
                     "IS_LOCKED_INTERACTION" => {
-                        if world.hand.locked == Some(args[0].object()) {
+                        watched_locks.push(args[0].object());
+                        if world.is_pullable(args[0].object()) {
+                            // Pulling things up has its own order.
+                        } else if world.hand.locked == Some(args[0].object()) {
                             // Hold on: clicking anything else lets go.
                             hold_lock = true;
                         } else {
@@ -281,6 +301,29 @@ impl Autoplayer {
                             leash_click = Some(item.1);
                         }
                     }
+                    // A script waiting for the creature to hold something:
+                    // lead it there, then have it fetch the thing.
+                    "IN_CREATURE_HAND"
+                        if Some(args[1].object()) == world.creature
+                            && wanted_in_creature_hand.contains(&args[0].object())
+                            && world.get(args[0].object()).is_some_and(|o| o.pickupable)
+                            && world.hand.held != Some(args[0].object()) =>
+                    {
+                        let (item, creature) = (args[0].object(), args[1].object());
+                        let at = world.position(creature);
+                        let item_at = world.position(item);
+                        if leashed_creature.is_none() {
+                            if now - self.last_leash > 20.0 && world.hand.held.is_none() {
+                                actions.push(Action::LeashToHand);
+                            }
+                        } else if item_at.distance(at) > 20.0 {
+                            goals.push((at, item_at));
+                        } else if item_at.distance(hand) < 10.0 {
+                            leash_click = Some(item);
+                        } else {
+                            hover = hover.or(Some(item_at));
+                        }
+                    }
                     // Tie the leash to what a script wants the creature
                     // tied to, once the hand is over it.
                     "IS_LEASHED_TO_OBJECT" if Some(args[0].object()) == leashed_creature => {
@@ -316,6 +359,16 @@ impl Autoplayer {
                             click_candidates.push(id);
                         }
                     }
+                    // A script waiting for something to be pulled up.
+                    "GET_PROPERTY"
+                        if args[0].int() == property::MAX_HEIGHT
+                            && world.is_pullable(args[1].object()) =>
+                    {
+                        let id = args[1].object();
+                        if !pullables.contains(&id) {
+                            pullables.push(id);
+                        }
+                    }
                     "GET_PROPERTY" if args[0].int() == property::IN_HAND => {
                         let id = args[1].object();
                         if world.hand.held.is_none()
@@ -327,6 +380,56 @@ impl Autoplayer {
                         }
                     }
                     _ => {}
+                }
+            }
+        }
+        // A creature still holding something up that no script watches any
+        // more is told to let go.
+        if let Some(creature) = world.creature
+            && let Some(target) = world
+                .get(creature)
+                .and_then(|o| o.properties.get(&super::world::PULLING))
+            && !pullables.contains(&(*target as u32))
+            && !watched_locks.contains(&(*target as u32))
+        {
+            click_candidates.push(creature);
+        }
+        // Things to pull up: raise the one by the creature first so it
+        // sees how, let it sink back for the creature to take over, then
+        // hold up another.
+        let mut pull_click: Option<u32> = None;
+        if !pullables.is_empty() {
+            let creature_at = world.creature.map(|id| world.position(id));
+            let by_creature =
+                |id: u32| creature_at.is_some_and(|at| at.distance(world.position(id)) < 50.0);
+            let height = |id: u32| host.property(property::HEIGHT, id);
+            let top = |id: u32| host.property(property::MAX_HEIGHT, id);
+            let creature_holds =
+                |id: u32| world.is_held_interaction(id) && world.hand.locked != Some(id);
+            let open: Vec<u32> = pullables
+                .iter()
+                .copied()
+                .filter(|id| !creature_holds(*id))
+                .collect();
+            let holding = world.hand.locked.filter(|id| pullables.contains(id));
+            // Clicking anything else would let go.
+            hold_lock |= holding.is_some();
+            match holding {
+                Some(id) if height(id) < top(id) => pull = Some(id),
+                // Up by the creature: let go once another needs the hand.
+                Some(id) if by_creature(id) => {
+                    pull_click = open
+                        .iter()
+                        .copied()
+                        .find(|other| *other != id && !by_creature(*other));
+                }
+                Some(_) => {}
+                None => {
+                    pull_click = open
+                        .iter()
+                        .copied()
+                        .filter(|id| height(*id) < top(*id))
+                        .max_by_key(|id| by_creature(*id));
                 }
             }
         }
@@ -367,7 +470,11 @@ impl Autoplayer {
         let wants_fetch = leash_click.is_some();
         let leash_click =
             leash_click.filter(|id| self.clicks.get(id).is_none_or(|(at, _)| now - at > 1.5));
-        if let Some(id) = replay.or(leash_click).or(click.filter(|_| !hold_lock)) {
+        if let Some(id) = replay
+            .or(leash_click)
+            .or(pull_click.filter(|id| self.clicks.get(id).is_none_or(|(at, _)| now - at > 1.5)))
+            .or(click.filter(|_| !hold_lock))
+        {
             actions.push(Action::Click(id));
         }
         if stroke {
@@ -375,6 +482,9 @@ impl Autoplayer {
         }
         if punch {
             actions.push(Action::Punch);
+        }
+        if pull.is_some() {
+            actions.push(Action::Pull);
         }
         // When a script waits for the leashed creature to fetch something,
         // the hand must not take it instead.
@@ -565,6 +675,7 @@ impl Autoplayer {
                 Action::Pitch(degrees) => host.world.pitch_camera(*degrees),
                 Action::Zoom(distance) => host.world.zoom_camera(*distance),
                 Action::Stroke => host.world.interact(0.5),
+                Action::Pull => host.world.pull(3.0),
                 Action::Punch => {
                     host.world.punch();
                     self.last_punch = now;
