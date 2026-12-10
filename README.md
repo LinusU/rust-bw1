@@ -1,5 +1,64 @@
 # rust-bw1
 
+## Play the original campaign
+
+The engine runs the original campaign's compiled scripts
+(`Scripts/challenge.chl`) on its own script VM. It reads the lands, dialogue
+and models from a retail 1.42 installation, which it opens read-only. Nothing
+from the installation is copied into this repository.
+
+```sh
+cargo run --locked --release -- --play-campaign /path/to/black-and-white-142
+```
+
+Add a land number from 1 to 5 to start on a later land. The story moves on
+to the next land on its own when a land's scripts finish.
+
+| Input | Action |
+| --- | --- |
+| W, A, S, D | Pan the camera |
+| Q, E or right drag | Rotate |
+| R, F | Tilt |
+| Mouse wheel | Zoom |
+| Click | Pick up, drop, activate a scroll, tap a miracle, or press a button |
+| Click the creature, then drag | Stroke it; X slaps it |
+| Double-click | Send the camera there, or tie the leash to what was clicked |
+| Shift+click | Look at something without picking it up |
+| T | Throw what the hand holds at the land under the cursor |
+| L | Put the leash on the creature or let it go |
+| Space | Skip to the next line of dialogue |
+| P | Pause |
+
+To cast a one-shot miracle, tap it to ready it in the hand, then click where
+it should land. A food miracle fills the village store it lands on.
+
+In a fight, click the opponent to strike, click your creature to block, and
+click the ground to dodge.
+
+The creature does not model the original's learning mind. It walks, carries,
+eats, fights and pulls things up when the scripts or the player tell it to.
+
+### Play it without a window
+
+A stand-in player can play the campaign without a window. It reads what the
+scripts wait for and does it: it follows lessons, answers questions, carries
+objects, leads the creature and fights.
+
+```sh
+cargo run --locked --release -- --campaign-headless /path/to/black-and-white-142 7500 1
+```
+
+The arguments are the game seconds to play and the land to start on. The
+run prints the dialogue and the story's progress. From Land 1, the stand-in
+player reaches the end of the campaign after about 6900 game seconds, which
+takes about a minute in a release build. Set `CAMPAIGN_TRACE=1`
+to also print what the scripts wait for. `--capture-campaign` plays the
+same way, then saves a picture of the land it reached:
+
+```sh
+cargo run --locked --release -- --capture-campaign /path/to/black-and-white-142 400 land.png 2
+```
+
 ## Campaign land viewer
 
 Select `Land1`, `Land2`, `Land3`, `Land4`, `Land5`, or the tutorial `LandT`.
