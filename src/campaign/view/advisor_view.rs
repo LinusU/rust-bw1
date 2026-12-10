@@ -5,7 +5,7 @@
 use bevy::{light::NotShadowCaster, prelude::*};
 
 use super::Game;
-use crate::land_props::{Look, ModelAssets, ModelLibrary};
+use crate::land_props::{AdvisorRig, Look, ModelAssets, ModelLibrary};
 
 /// Which entry of the world's spirits each advisor is.
 const GOOD: usize = 1;
@@ -16,6 +16,15 @@ const DISTANCE: f32 = 2.0;
 const HEIGHT: f32 = 0.29;
 /// The lowest and highest point of each advisor's mesh, good then evil.
 const MESH_SPANS: [(f32, f32); 2] = [(-24.0, 49.0), (-8.0, 84.0)];
+
+/// What lines call a spirit's narrator.
+fn spirit_name(spirit: usize) -> &'static str {
+    if spirit == GOOD {
+        "GOOD_SPIRIT"
+    } else {
+        "EVIL_SPIRIT"
+    }
+}
 
 #[derive(Component)]
 pub(super) struct Advisor {
@@ -28,7 +37,13 @@ pub(super) fn show_advisors(
     game: Res<Game>,
     mut library: Option<ResMut<ModelLibrary>>,
     camera: Single<(&Transform, &Projection), (With<Camera3d>, Without<Advisor>)>,
-    mut advisors: Query<(Entity, &Advisor, &mut Transform, &mut Visibility)>,
+    mut advisors: Query<(
+        Entity,
+        &Advisor,
+        &mut AdvisorRig,
+        &mut Transform,
+        &mut Visibility,
+    )>,
     children: Query<&Children>,
     time: Res<Time>,
     mut assets: (
@@ -48,11 +63,7 @@ pub(super) fn show_advisors(
         .and_then(|line| game.campaign.host.text.get(line.text))
         .map(|entry| entry.narrator.as_str());
     let wanted = |spirit: usize| {
-        let name = if spirit == GOOD {
-            "GOOD_SPIRIT"
-        } else {
-            "EVIL_SPIRIT"
-        };
+        let name = spirit_name(spirit);
         world.inside_temple.is_none()
             && world.movie.is_none()
             && (world.spirits[spirit].visible || speaker == Some(name))
@@ -64,13 +75,14 @@ pub(super) fn show_advisors(
     let half_height = DISTANCE * (lens.fov * 0.5).tan();
     let half_width = half_height * lens.aspect_ratio;
     let mut there = [false; 3];
-    for (entity, advisor, mut transform, mut visibility) in &mut advisors {
+    for (entity, advisor, mut rig, mut transform, mut visibility) in &mut advisors {
         there[advisor.spirit] = true;
         if !wanted(advisor.spirit) {
             *visibility = Visibility::Hidden;
             continue;
         }
         *visibility = Visibility::Visible;
+        rig.speaking = speaker == Some(spirit_name(advisor.spirit));
         let side = if advisor.spirit == GOOD { 1.0 } else { -1.0 };
         let (low, high) = MESH_SPANS[usize::from(advisor.spirit == EVIL)];
         let scale = 2.0 * half_height * HEIGHT / (high - low);

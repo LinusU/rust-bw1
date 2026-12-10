@@ -1,3 +1,4 @@
+mod advisors;
 mod animals;
 mod creatures;
 mod decor;
@@ -6,6 +7,7 @@ mod script_models;
 mod special_statics;
 mod villagers;
 
+pub use advisors::{AdvisorAnimationPlugin, AdvisorRig};
 pub(crate) use animals::AnimalAnimationPlugin;
 pub use creatures::{CreatureActivity, CreatureAnimationPlugin};
 pub use footprints::{Footprint, FootprintPlugin, Ground};

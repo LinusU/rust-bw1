@@ -27,9 +27,9 @@ use crate::{
     game_font::{GameFonts, GameText, GameTextPlugin},
     land_environment::{LandEnvironmentPlugin, LandSurface, SceneClock, Sky, SkyMood},
     land_props::{
-        AnimalAnimationPlugin, CreatureActivity, CreatureAnimationPlugin, FootprintPlugin, Ground,
-        LandProps, Look, ModelAssets, ModelLibrary, PropOrigin, VillagerAnimationPlugin,
-        VillagerPlayback,
+        AdvisorAnimationPlugin, AnimalAnimationPlugin, CreatureActivity, CreatureAnimationPlugin,
+        FootprintPlugin, Ground, LandProps, Look, ModelAssets, ModelLibrary, PropOrigin,
+        VillagerAnimationPlugin, VillagerPlayback,
     },
     land_view::{spawn_terrain, world_position},
     land_villages::VillagerMotion,
@@ -212,6 +212,7 @@ pub fn run(
             AnimalAnimationPlugin,
             FootprintPlugin,
             CreatureAnimationPlugin,
+            AdvisorAnimationPlugin,
             GameTextPlugin,
         ))
         .add_systems(Startup, (setup_view, setup_ui, load_land).chain())

@@ -12,7 +12,9 @@ use bevy::{mesh::skinning::SkinnedMeshInverseBindposes, prelude::*};
 
 use super::{
     ABODE_TABLE, FEATURE_TABLE, Footprint, MOBILE_STATIC_TABLE, MeshDirectory, Model, Pack,
-    TREE_TABLE, animals,
+    TREE_TABLE,
+    advisors::{self, AdvisorClips},
+    animals,
     creatures::{self, CreatureClips},
     invalid, parse_mesh, read_rgba4444, read_texture, record_name, section,
     special_statics::unpack_model,
@@ -88,6 +90,11 @@ struct Loaded {
     mesh: usize,
     walk: Option<WalkClip>,
     footprint: Option<Footprint>,
+    /// An advisor's clips, and its inverse bind poses if its mesh needs them.
+    advisor: Option<(
+        Arc<AdvisorClips>,
+        Option<Handle<SkinnedMeshInverseBindposes>>,
+    )>,
     /// A creature's clips, and its inverse bind poses if its mesh needs them.
     creature: Option<(
         Arc<CreatureClips>,
@@ -178,6 +185,15 @@ impl ModelLibrary {
                     ]))
             })
             .clone();
+        if let Some((clips, own)) = &loaded.advisor {
+            return Some(advisors::spawn(
+                commands,
+                transform,
+                clips.clone(),
+                (rig, &loaded.parts),
+                own.clone().unwrap_or(binds),
+            ));
+        }
         if let Some((clips, own)) = &loaded.creature {
             return Some(creatures::spawn(
                 commands,
@@ -308,20 +324,33 @@ impl ModelLibrary {
                 return Ok(self.upload(model, &skins, assets, usize::MAX, None));
             }
             Look::Advisor(good) => {
-                let file = if good { "markgood.hd" } else { "markevil.hd" };
-                let bytes = fs::read(self.install.join("Data/HelpSprite").join(file))?;
+                let name = if good { "markgood.hd" } else { "markevil.hd" };
+                let file = fs::read(self.install.join("Data/HelpSprite").join(name))?;
                 // The mesh lies within a file of its animations.
-                let start = bytes
+                let start = file
                     .windows(4)
                     .position(|tag| tag == b"L3D0")
                     .ok_or_else(|| invalid("advisor without a mesh"))?;
-                let bytes = &bytes[start..];
-                let mut model = parse_mesh(bytes, false, false)?;
+                let bytes = &file[start..];
+                let mut model = parse_mesh(bytes, false, true)?;
                 // Their own light, whatever the time of day.
                 for part in &mut model.parts {
                     part.material.unlit = true;
                 }
-                return Ok(self.upload(model, &embedded_skins(bytes)?, assets, usize::MAX, None));
+                let binds = model.inverse_binds.clone().map(|binds| {
+                    assets
+                        .inverse_binds
+                        .add(SkinnedMeshInverseBindposes::from(binds))
+                });
+                let clips = model
+                    .rig
+                    .as_ref()
+                    .ok_or_else(|| invalid("advisor without a skeleton"))
+                    .and_then(|rig| AdvisorClips::read(&file, rig))?;
+                return Ok(Loaded {
+                    advisor: Some((Arc::new(clips), binds)),
+                    ..self.upload(model, &embedded_skins(bytes)?, assets, usize::MAX, None)
+                });
             }
             Look::File(path) => {
                 let (model, skins) = standalone(path)?;
@@ -437,6 +466,7 @@ impl ModelLibrary {
             .footprint
             .map(|footprint| footprint.upload(assets.images, assets.materials));
         Loaded {
+            advisor: None,
             creature: None,
             footprint,
             parts,
