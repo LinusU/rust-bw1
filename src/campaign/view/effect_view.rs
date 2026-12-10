@@ -576,6 +576,18 @@ pub(super) fn draw_effects(
         })
         .collect();
     for object in world.objects.values() {
+        // The white light about a vortex.
+        if object.kind == ObjectType::Vortex && object.alive {
+            wanted.insert(
+                Source::Glints(object.id),
+                (
+                    "SF_LandscapeVortexLightMap",
+                    object.position,
+                    false,
+                    CATCH_UP,
+                ),
+            );
+        }
         if object.kind == ObjectType::Highlight && object.alive {
             let kind = object
                 .highlight

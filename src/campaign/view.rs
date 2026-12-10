@@ -38,6 +38,7 @@ use crate::{
 mod advisor_view;
 mod effect_view;
 mod movie_view;
+mod vortex_view;
 
 /// The running campaign, owned by the Bevy app.
 #[derive(Resource)]
@@ -233,6 +234,7 @@ pub fn run(
                 temple_view,
                 effect_view::draw_effects,
                 effect_view::tint_models,
+                vortex_view::draw_vortices,
                 draw_ui,
                 draw_subtitles,
                 draw_captions,
@@ -1074,7 +1076,6 @@ fn look(object: &super::world::Object) -> Option<Look> {
         ObjectType::Abode | ObjectType::Totem | ObjectType::SpellDispenser => Look::Abode(subtype?),
         ObjectType::Tree => Look::Tree(subtype?),
         ObjectType::Reward => Look::Reward,
-        ObjectType::Vortex => Look::Vortex,
         ObjectType::Poo => Look::Named("MSH_O_CREATURE_TURD"),
         ObjectType::Highlight => Look::Scroll(
             object

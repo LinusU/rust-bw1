@@ -75,8 +75,6 @@ pub enum Look {
     Tree(usize),
     /// A reward chest.
     Reward,
-    /// A vortex to another land.
-    Vortex,
     /// A mesh named in `Data/AllMeshes.h`.
     Named(&'static str),
     /// The good advisor spirit, or else the evil one.
@@ -162,12 +160,7 @@ impl ModelLibrary {
                 .spawn((transform, Visibility::default()))
                 .with_children(|object| {
                     for (mesh, material) in &loaded.parts {
-                        let mut part =
-                            object.spawn((Mesh3d(mesh.clone()), MeshMaterial3d(material.clone())));
-                        // A vortex is light, which throws no shadow.
-                        if look == Look::Vortex {
-                            part.insert(bevy::light::NotShadowCaster);
-                        }
+                        object.spawn((Mesh3d(mesh.clone()), MeshMaterial3d(material.clone())));
                     }
                 })
                 .id();
@@ -348,11 +341,8 @@ impl ModelLibrary {
                     ..self.upload(model, &skins, assets, usize::MAX, None)
                 });
             }
-            Look::Reward | Look::Vortex => {
-                let (model, skins) = standalone(match look {
-                    Look::Reward => "Misc/coffre.l3d",
-                    _ => "Spells/Meshes/Vortex.L3D",
-                })?;
+            Look::Reward => {
+                let (model, skins) = standalone("Misc/coffre.l3d")?;
                 return Ok(self.upload(model, &skins, assets, usize::MAX, None));
             }
             Look::Advisor(good) => {
