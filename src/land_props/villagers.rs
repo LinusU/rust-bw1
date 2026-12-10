@@ -178,8 +178,8 @@ impl Rig {
         &self.binds
     }
 
-    /// How tall the skeleton stands at rest, in model units.
-    pub(super) fn rest_height(&self) -> f32 {
+    /// Each joint's rotation and place in the model at rest.
+    fn bind_places(&self) -> Vec<(Mat3, Vec3)> {
         let mut placed: Vec<(Mat3, Vec3)> = Vec::new();
         for (&parent, &(turn, at)) in self.parents.iter().zip(&self.binds) {
             placed.push(match parent {
@@ -190,8 +190,24 @@ impl Rig {
                 None => (turn, at),
             });
         }
-        let heights = placed.iter().map(|(_, at)| at.y);
+        placed
+    }
+
+    /// How tall the skeleton stands at rest, in model units.
+    pub(super) fn rest_height(&self) -> f32 {
+        let places = self.bind_places();
+        let heights = places.iter().map(|(_, at)| at.y);
         heights.clone().fold(f32::MIN, f32::max) - heights.fold(f32::MAX, f32::min)
+    }
+
+    /// A joint's rotation relative to its parent when it is turned by `turn`
+    /// about the model's own axes from its rest, for each joint.
+    pub(super) fn turned_in_model(&self) -> impl Fn(usize, Mat3) -> Mat3 + '_ {
+        let places = self.bind_places();
+        move |joint, turn| {
+            let parent = self.parents[joint].map_or(Mat3::IDENTITY, |parent| places[parent].0);
+            parent.transpose() * turn * places[joint].0
+        }
     }
 
     pub fn len(&self) -> usize {

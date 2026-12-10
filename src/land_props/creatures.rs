@@ -197,17 +197,21 @@ fn read_clip(bytes: &[u8], start: usize, rig: &Rig) -> io::Result<CreatureClip> 
     let vector = |at: usize| -> io::Result<Vec3> {
         Ok(Vec3::new(float(at)?, float(at + 4)?, float(at + 8)?))
     };
+    let in_model = rig.turned_in_model();
     let frames = (0..frames)
         .map(|frame| {
             let at = data + frame * stride_bytes;
             let mut pose = rig.binds().to_vec();
             for (i, &joint) in turned_joints.iter().enumerate() {
                 let angles = vector(at + i * 12)?;
-                // These keep the walking clips' feet level and let a standing
-                // creature's arms hang as the original's do.
-                pose[joint].0 *= Mat3::from_rotation_y(angles.z)
-                    * Mat3::from_rotation_z(-angles.x)
-                    * Mat3::from_rotation_x(-angles.y);
+                // The angles turn the joint about the model's axes, not its
+                // own.
+                pose[joint].0 = in_model(
+                    joint,
+                    Mat3::from_rotation_y(-angles.y)
+                        * Mat3::from_rotation_x(-angles.x)
+                        * Mat3::from_rotation_z(-angles.z),
+                );
             }
             for (i, &joint) in moved_joints.iter().enumerate() {
                 pose[joint].1 = vector(at + (turned + i) * 12)?;
