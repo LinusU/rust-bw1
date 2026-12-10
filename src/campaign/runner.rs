@@ -196,8 +196,8 @@ impl Campaign {
     pub fn autoplay_step(&mut self, player: &mut super::autoplay::Autoplayer) -> io::Result<()> {
         self.step()?;
         // The player acts on what the main storyline is waiting for.
-        let chain = self.vm.wait_chain("LandControlAll");
-        let actions = player.decide(&self.host, &chain);
+        let storyline = self.vm.descendants("LandControlAll");
+        let actions = player.decide(&self.host, &storyline);
         player.act(&mut self.host, &actions);
         Ok(())
     }
