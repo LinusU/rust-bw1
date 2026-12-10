@@ -1479,7 +1479,7 @@ fn draw_subtitles(
     };
     let newest = screen.y * SUBTITLE_HEIGHT;
     let wrap = screen.x * 0.8;
-    let texts: Vec<GameText> = (0..SUBTITLES)
+    let mut texts: Vec<GameText> = (0..SUBTITLES)
         .map(|age| {
             let (size, light) = SUBTITLE_LOOKS[age];
             let (text, ([r, g, b], voice)) = said
@@ -1496,19 +1496,26 @@ fn draw_subtitles(
             }
         })
         .collect();
+    let waiting = world
+        .dialogue
+        .line
+        .as_ref()
+        .is_some_and(|line| line.awaits_click && !line.read);
+    // After the lines, so that a change to it alone redraws.
+    texts.push(GameText {
+        text: if waiting { "Continue" } else { "" }.to_owned(),
+        height: newest * 0.8,
+        wrap,
+        colour: Color::srgb(1.0, 0.85, 0.25),
+        voice: Voice::Plain,
+    });
     if *shown == texts {
         return;
     }
     for (entity, line) in &lines {
         commands.entity(entity).insert(texts[line.0].clone());
     }
-    commands.entity(*prompt).insert(GameText {
-        text: "Continue".to_owned(),
-        height: newest * 0.8,
-        wrap,
-        colour: Color::srgb(1.0, 0.85, 0.25),
-        voice: Voice::Plain,
-    });
+    commands.entity(*prompt).insert(texts[SUBTITLES].clone());
     *shown = texts;
 }
 

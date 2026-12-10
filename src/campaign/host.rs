@@ -522,6 +522,7 @@ impl CampaignHost {
                     started: now,
                     read: entry.is_none(),
                     temporary: None,
+                    awaits_click: a.get(2).is_some_and(|with| with.int() == 1),
                 });
                 if entry.is_none() {
                     return Some(vec![]);
@@ -541,6 +542,7 @@ impl CampaignHost {
                     started: now,
                     read: false,
                     temporary: Some(text.clone()),
+                    awaits_click: false,
                 });
                 self.world.say(format!("text: {text}"));
                 vec![]

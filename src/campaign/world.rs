@@ -301,6 +301,8 @@ pub struct Line {
     pub started: f64,
     pub read: bool,
     pub temporary: Option<String>,
+    /// Whether the script asked the player to click to go on.
+    pub awaits_click: bool,
 }
 
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
