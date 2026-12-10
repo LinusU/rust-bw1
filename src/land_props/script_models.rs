@@ -12,11 +12,11 @@ use bevy::{mesh::skinning::SkinnedMeshInverseBindposes, prelude::*};
 
 use super::{
     ABODE_TABLE, FEATURE_TABLE, Footprint, MOBILE_STATIC_TABLE, MeshDirectory, Model, Pack,
-    TREE_TABLE,
-    advisors::{self, AdvisorClips},
-    animals,
+    TREE_TABLE, animals,
     creatures::{self, CreatureClips},
-    invalid, parse_mesh, read_rgba4444, read_texture, record_name, section,
+    invalid,
+    layered::{self, Doing, Grasp, LayeredClips},
+    parse_mesh, read_rgba4444, read_texture, record_name, section,
     special_statics::unpack_model,
     villagers::{self, RenderPart, Rig, WalkClip},
     word,
@@ -90,9 +90,11 @@ struct Loaded {
     mesh: usize,
     walk: Option<WalkClip>,
     footprint: Option<Footprint>,
-    /// An advisor's clips, and its inverse bind poses if its mesh needs them.
-    advisor: Option<(
-        Arc<AdvisorClips>,
+    /// Layered clips, what the model does at first, and its inverse bind
+    /// poses if its mesh needs them.
+    layered: Option<(
+        Arc<LayeredClips>,
+        Doing,
         Option<Handle<SkinnedMeshInverseBindposes>>,
     )>,
     /// A creature's clips, and its inverse bind poses if its mesh needs them.
@@ -185,11 +187,12 @@ impl ModelLibrary {
                     ]))
             })
             .clone();
-        if let Some((clips, own)) = &loaded.advisor {
-            return Some(advisors::spawn(
+        if let Some((clips, doing, own)) = &loaded.layered {
+            return Some(layered::spawn(
                 commands,
                 transform,
                 clips.clone(),
+                *doing,
                 (rig, &loaded.parts),
                 own.clone().unwrap_or(binds),
             ));
@@ -315,9 +318,28 @@ impl ModelLibrary {
                     }
                 });
             }
-            Look::Hand | Look::Reward | Look::Vortex => {
+            Look::Hand => {
+                let path = "Data/CreatureMesh/Hand_Boned_Base2.l3d";
+                let bytes = fs::read(self.install.join(path))?;
+                let skins = embedded_skins(&bytes)?;
+                let model = parse_mesh(&bytes, false, true)?;
+                let binds = model.inverse_binds.clone().map(|binds| {
+                    assets
+                        .inverse_binds
+                        .add(SkinnedMeshInverseBindposes::from(binds))
+                });
+                let clips = model
+                    .rig
+                    .as_ref()
+                    .ok_or_else(|| invalid("hand without a skeleton"))
+                    .and_then(|rig| LayeredClips::read_hand(&self.install, rig))?;
+                return Ok(Loaded {
+                    layered: Some((Arc::new(clips), Doing::Hand(Grasp::Open), binds)),
+                    ..self.upload(model, &skins, assets, usize::MAX, None)
+                });
+            }
+            Look::Reward | Look::Vortex => {
                 let (model, skins) = standalone(match look {
-                    Look::Hand => "CreatureMesh/Hand_Boned_Base2.l3d",
                     Look::Reward => "Misc/coffre.l3d",
                     _ => "Spells/Meshes/Vortex.L3D",
                 })?;
@@ -346,9 +368,9 @@ impl ModelLibrary {
                     .rig
                     .as_ref()
                     .ok_or_else(|| invalid("advisor without a skeleton"))
-                    .and_then(|rig| AdvisorClips::read(&file, rig))?;
+                    .and_then(|rig| LayeredClips::read(&file, rig))?;
                 return Ok(Loaded {
-                    advisor: Some((Arc::new(clips), binds)),
+                    layered: Some((Arc::new(clips), Doing::Spirit { speaking: false }, binds)),
                     ..self.upload(model, &embedded_skins(bytes)?, assets, usize::MAX, None)
                 });
             }
@@ -466,7 +488,7 @@ impl ModelLibrary {
             .footprint
             .map(|footprint| footprint.upload(assets.images, assets.materials));
         Loaded {
-            advisor: None,
+            layered: None,
             creature: None,
             footprint,
             parts,

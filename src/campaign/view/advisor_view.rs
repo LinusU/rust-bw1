@@ -5,7 +5,7 @@
 use bevy::{light::NotShadowCaster, prelude::*};
 
 use super::Game;
-use crate::land_props::{AdvisorRig, Look, ModelAssets, ModelLibrary};
+use crate::land_props::{Doing, LayeredRig, Look, ModelAssets, ModelLibrary};
 
 /// Which entry of the world's spirits each advisor is.
 const GOOD: usize = 1;
@@ -40,7 +40,7 @@ pub(super) fn show_advisors(
     mut advisors: Query<(
         Entity,
         &Advisor,
-        &mut AdvisorRig,
+        &mut LayeredRig,
         &mut Transform,
         &mut Visibility,
     )>,
@@ -82,7 +82,9 @@ pub(super) fn show_advisors(
             continue;
         }
         *visibility = Visibility::Visible;
-        rig.speaking = speaker == Some(spirit_name(advisor.spirit));
+        rig.doing = Doing::Spirit {
+            speaking: speaker == Some(spirit_name(advisor.spirit)),
+        };
         let side = if advisor.spirit == GOOD { 1.0 } else { -1.0 };
         let (low, high) = MESH_SPANS[usize::from(advisor.spirit == EVIL)];
         let scale = 2.0 * half_height * HEIGHT / (high - low);

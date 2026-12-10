@@ -27,9 +27,9 @@ use crate::{
     game_font::{GameFonts, GameText, GameTextPlugin},
     land_environment::{LandEnvironmentPlugin, LandSurface, SceneClock, Sky, SkyMood},
     land_props::{
-        AdvisorAnimationPlugin, AnimalAnimationPlugin, CreatureActivity, CreatureAnimationPlugin,
-        FootprintPlugin, Ground, LandProps, Look, ModelAssets, ModelLibrary, PropOrigin,
-        VillagerAnimationPlugin, VillagerPlayback,
+        AnimalAnimationPlugin, CreatureActivity, CreatureAnimationPlugin, Doing, FootprintPlugin,
+        Grasp, Ground, LandProps, LayeredAnimationPlugin, LayeredRig, Look, ModelAssets,
+        ModelLibrary, PropOrigin, VillagerAnimationPlugin, VillagerPlayback,
     },
     land_view::{spawn_terrain, world_position},
     land_villages::VillagerMotion,
@@ -212,7 +212,7 @@ pub fn run(
             AnimalAnimationPlugin,
             FootprintPlugin,
             CreatureAnimationPlugin,
-            AdvisorAnimationPlugin,
+            LayeredAnimationPlugin,
             GameTextPlugin,
         ))
         .add_systems(Startup, (setup_view, setup_ui, load_land).chain())
@@ -772,6 +772,28 @@ fn pick_object(
 }
 
 /// Clicking, picking up, dropping and throwing with the hand.
+/// How near something the hand must be to close on it.
+const REACH: f32 = 6.0;
+
+/// The shape the hand takes.
+fn grasp(world: &crate::campaign::world::World, pressed: bool) -> Grasp {
+    if world.hand.held.is_some() {
+        Grasp::Holding
+    } else if world.hand.locked.is_some() {
+        Grasp::Stroking
+    } else if pressed {
+        Grasp::Gripping
+    } else if world.objects.values().any(|o| {
+        o.alive
+            && matches!(o.kind, ObjectType::Highlight | ObjectType::Villager)
+            && o.position.distance(world.hand.position) < REACH
+    }) {
+        Grasp::Ready
+    } else {
+        Grasp::Open
+    }
+}
+
 fn player_hand(
     mut game: ResMut<Game>,
     keys: Res<ButtonInput<KeyCode>>,
@@ -780,7 +802,15 @@ fn player_hand(
     camera: Single<(&Camera, &GlobalTransform)>,
     mut last_click: Local<Option<(f64, Vec2)>>,
     mut last_hand: Local<Option<bevy::math::Vec3>>,
-    mut hand: Single<(Entity, &mut Transform, &mut Visibility), With<HandMarker>>,
+    mut hand: Single<
+        (
+            Entity,
+            &mut Transform,
+            &mut Visibility,
+            Option<&mut LayeredRig>,
+        ),
+        With<HandMarker>,
+    >,
     mut commands: Commands,
     children: Query<&Children>,
 ) {
@@ -825,6 +855,9 @@ fn player_hand(
         *hand.2 = Visibility::Visible;
     } else {
         *hand.2 = Visibility::Hidden;
+    }
+    if let Some(rig) = &mut hand.3 {
+        rig.doing = Doing::Hand(grasp(world, buttons.pressed(MouseButton::Left)));
     }
     if keys.just_pressed(KeyCode::KeyL) {
         world.toggle_leash();
