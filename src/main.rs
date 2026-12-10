@@ -50,13 +50,12 @@ fn main() -> ExitCode {
                 }
             }
         }
-        [flag, path, rest @ ..] if flag == "--campaign-headless" && rest.len() <= 1 => {
-            let seconds = rest
-                .first()
-                .and_then(|s| s.to_str())
-                .and_then(|s| s.parse().ok())
-                .unwrap_or(600.0);
-            match campaign::runner::run_headless(Path::new(path), seconds) {
+        [flag, path, rest @ ..] if flag == "--campaign-headless" && rest.len() <= 2 => {
+            let Some((seconds, land)) = campaign_options(rest, 600.0) else {
+                print_usage();
+                return ExitCode::FAILURE;
+            };
+            match campaign::runner::run_headless(Path::new(path), seconds, land) {
                 Ok(()) => ExitCode::SUCCESS,
                 Err(error) => {
                     eprintln!("Campaign: {error}");
@@ -64,8 +63,13 @@ fn main() -> ExitCode {
                 }
             }
         }
-        [flag, path, seconds, output] if flag == "--capture-campaign" => {
-            let Some(seconds) = seconds.to_str().and_then(|s| s.parse().ok()) else {
+        [flag, path, seconds, output, rest @ ..]
+            if flag == "--capture-campaign" && rest.len() <= 1 =>
+        {
+            let options: Vec<OsString> = std::iter::once(seconds.clone())
+                .chain(rest.iter().cloned())
+                .collect();
+            let Some((seconds, land)) = campaign_options(&options, 0.0) else {
                 print_usage();
                 return ExitCode::FAILURE;
             };
@@ -73,21 +77,15 @@ fn main() -> ExitCode {
                 seconds,
                 output: output.into(),
             };
-            match campaign::view::run(Path::new(path), Some(request)) {
-                Ok(code) => code,
-                Err(error) => {
-                    eprintln!("Campaign: {error}");
-                    ExitCode::FAILURE
-                }
-            }
+            play_campaign(Path::new(path), land, Some(request))
         }
-        [flag, path] if flag == "--play-campaign" => {
-            match campaign::view::run(Path::new(path), None) {
-                Ok(code) => code,
-                Err(error) => {
-                    eprintln!("Campaign: {error}");
+        [flag, path, rest @ ..] if flag == "--play-campaign" && rest.len() <= 1 => {
+            match rest.first().map(|land| land_number(land)) {
+                Some(None) => {
+                    print_usage();
                     ExitCode::FAILURE
                 }
+                land => play_campaign(Path::new(path), land.flatten().unwrap_or(1), None),
             }
         }
         [flag, path] if flag == "--view-land1" => {
@@ -121,12 +119,46 @@ fn main() -> ExitCode {
     }
 }
 
+/// Parses `[seconds] [land]` for the campaign commands.
+fn campaign_options(options: &[OsString], seconds: f64) -> Option<(f64, u32)> {
+    let seconds = match options.first() {
+        Some(value) => value.to_str()?.parse().ok()?,
+        None => seconds,
+    };
+    let land = match options.get(1) {
+        Some(value) => land_number(value)?,
+        None => 1,
+    };
+    Some((seconds, land))
+}
+
+/// Accepts `2` or `Land2` for the second land.
+fn land_number(value: &OsString) -> Option<u32> {
+    let text = value.to_str()?.to_ascii_lowercase();
+    let number: u32 = text.trim_start_matches("land").parse().ok()?;
+    (1..=5).contains(&number).then_some(number)
+}
+
+fn play_campaign(
+    path: &Path,
+    land: u32,
+    capture: Option<campaign::view::CaptureRequest>,
+) -> ExitCode {
+    match campaign::view::run(path, land, capture) {
+        Ok(code) => code,
+        Err(error) => {
+            eprintln!("Campaign: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
 fn print_usage() {
     eprintln!("Usage: rust-bw1 [--smoke-test | --inspect-install <installation>]");
     eprintln!("       rust-bw1 --audit-install <installation> [--json]");
-    eprintln!("       rust-bw1 --play-campaign <installation>");
-    eprintln!("       rust-bw1 --campaign-headless <installation> [seconds]");
-    eprintln!("       rust-bw1 --capture-campaign <installation> <seconds> <output.png>");
+    eprintln!("       rust-bw1 --play-campaign <installation> [land]");
+    eprintln!("       rust-bw1 --campaign-headless <installation> [seconds] [land]");
+    eprintln!("       rust-bw1 --capture-campaign <installation> <seconds> <output.png> [land]");
     eprintln!("       rust-bw1 --view-land <installation> <Land1|Land2|Land3|Land4|Land5|LandT>");
     eprintln!(
         "       rust-bw1 --capture-land <installation> <land> <drydock-sidecar.json> <output.png> [hour] [scene-seconds] [idle|walk]"

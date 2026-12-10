@@ -103,6 +103,11 @@ pub fn read_land(install: &Path, request: &str) -> io::Result<LoadedLand> {
 
 impl Campaign {
     pub fn new(install: &Path) -> io::Result<Self> {
+        Self::starting_at(install, 1)
+    }
+
+    /// Starts the campaign at land `land`, from 1 to 5.
+    pub fn starting_at(install: &Path, land: u32) -> io::Result<Self> {
         let chl = Arc::new(Chl::read(&install.join("Scripts/Quests/challenge.chl"))?);
         let text = TextTable::read(install)?;
         let mut campaign = Self {
@@ -112,9 +117,21 @@ impl Campaign {
             accumulator: 0.0,
             land_changes: Vec::new(),
         };
-        campaign.enter_land("Land1")?;
+        campaign.enter_land(&format!("Land{land}"))?;
         campaign.vm.start_auto_scripts();
-        campaign.vm.start("LandControlAll");
+        let started = if land == 1 {
+            campaign.vm.start("LandControlAll")
+        } else {
+            campaign
+                .vm
+                .start_at_call("LandControlAll", &format!("LandControl{land}"))
+        };
+        if started.is_none() {
+            return Err(io::Error::new(
+                io::ErrorKind::NotFound,
+                format!("the campaign has no land {land}"),
+            ));
+        }
         Ok(campaign)
     }
 
@@ -193,8 +210,8 @@ impl Campaign {
 
 /// `--campaign-headless`: runs the scripts without a window and reports
 /// where they are.
-pub fn run_headless(install: &Path, seconds: f64) -> io::Result<()> {
-    let mut campaign = Campaign::new(&install.canonicalize()?)?;
+pub fn run_headless(install: &Path, seconds: f64, land: u32) -> io::Result<()> {
+    let mut campaign = Campaign::starting_at(&install.canonicalize()?, land)?;
     campaign.host.world.verbose = true;
     campaign.host.record_polls = true;
     let trace = std::env::var_os("CAMPAIGN_TRACE").is_some();

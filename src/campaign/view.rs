@@ -115,10 +115,11 @@ struct Capture {
 
 pub fn run(
     install: &Path,
+    land: u32,
     capture: Option<CaptureRequest>,
 ) -> Result<std::process::ExitCode, Box<dyn std::error::Error>> {
     let install = install.canonicalize()?;
-    let mut campaign = Campaign::new(&install)?;
+    let mut campaign = Campaign::starting_at(&install, land)?;
     let capture_mode = capture.is_some();
     let mut app = App::new();
     if let Some(request) = capture {
