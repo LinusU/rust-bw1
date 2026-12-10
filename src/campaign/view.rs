@@ -1307,6 +1307,9 @@ fn drive_creatures(
     }
 }
 
+/// How far the camera stays above the land beneath it.
+const CAMERA_CLEARANCE: f32 = 1.0;
+
 fn sync_camera(
     game: Res<Game>,
     mut mood: ResMut<SkyMood>,
@@ -1327,7 +1330,9 @@ fn sync_camera(
         } else {
             0.0
         };
-    let position = world_position(camera.position.to_array()) + lift;
+    let mut position = world_position(camera.position.to_array()) + lift;
+    // One that barely clears a ridge would cut into it.
+    position.y = position.y.max(ground + CAMERA_CLEARANCE);
     let focus = world_position(camera.focus.to_array()) + lift;
     if position.distance(focus) > 0.01 {
         **view = Transform::from_translation(position).looking_at(focus, Vec3::Y);
