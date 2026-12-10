@@ -63,6 +63,8 @@ pub struct Autoplayer {
     reached: Vec<(Vec3, f64)>,
     /// When the creature last landed a blow.
     last_punch: f64,
+    /// Fight moves made, to alternate dodges and strikes.
+    punches: u32,
     /// When the player last put the leash on or took it off.
     last_leash: f64,
     /// Where the player has taken each object before.
@@ -92,6 +94,10 @@ pub enum Action {
     Stroke,
     /// Have the creature land a blow in its fight.
     Punch,
+    /// Have the creature block the blows coming at it.
+    Block,
+    /// Have the creature step aside in its fight.
+    Dodge,
     /// Hold down keys, by scan code, until the next tick.
     Keys(Vec<i32>),
     /// Pull up what the hand is locked onto.
@@ -153,6 +159,8 @@ impl Autoplayer {
         let mut click_candidates: Vec<u32> = Vec::new();
         let mut stroke = false;
         let mut punch = false;
+        let mut block = false;
+        let mut dodge = false;
         let mut keys: Vec<i32> = Vec::new();
         let mut pull: Option<u32> = None;
         let mut pullables: Vec<u32> = Vec::new();
@@ -433,11 +441,27 @@ impl Autoplayer {
                     // Press a key a script waits for.
                     "KEY_DOWN" => keys.push(args[0].int()),
                     // Help the creature win a fight a script is watching.
-                    "IS_FIGHTING"
+                    "IS_FIGHTING" | "GET_CREATURE_FIGHT_ACTION" | "CREATURE_FIGHT_QUEUE_HITS"
                         if world.creature.is_some_and(|id| world.is_fighting(id))
                             && now - self.last_punch > 0.4 =>
                     {
-                        punch = true;
+                        // Block what comes in. A script watching the
+                        // creature's own moves gets dodges and strikes in
+                        // turn; otherwise strike.
+                        let incoming = world
+                            .creature
+                            .and_then(|id| world.opponent(id))
+                            .map(|id| world.fight_action(id))
+                            .is_some_and(|action| action == super::world::fight::STRIKE);
+                        let own = name == "GET_CREATURE_FIGHT_ACTION"
+                            && Some(args[0].object()) == world.creature;
+                        if incoming {
+                            block = true;
+                        } else if own && self.punches % 2 == 0 {
+                            dodge = true;
+                        } else {
+                            punch = true;
+                        }
                     }
                     // A puzzle object that reports what rests on it.
                     "OBJECT_INFO_BITS" if held.is_some() => {
@@ -602,7 +626,11 @@ impl Autoplayer {
         if stroke {
             actions.push(Action::Stroke);
         }
-        if punch {
+        if block {
+            actions.push(Action::Block);
+        } else if dodge {
+            actions.push(Action::Dodge);
+        } else if punch {
             actions.push(Action::Punch);
         }
         if !keys.is_empty() {
@@ -850,8 +878,19 @@ impl Autoplayer {
                 Action::Stroke => host.world.interact(0.5),
                 Action::Keys(keys) => host.world.input.keys.clone_from(keys),
                 Action::Pull => host.world.pull(3.0),
+                Action::Dodge => {
+                    let at = host.world.hand.position;
+                    host.world.dodge(at);
+                    self.punches += 1;
+                    self.last_punch = now;
+                }
+                Action::Block => {
+                    host.world.block();
+                    self.last_punch = now;
+                }
                 Action::Punch => {
                     host.world.punch();
+                    self.punches += 1;
                     self.last_punch = now;
                 }
                 Action::LeashToHand => {
