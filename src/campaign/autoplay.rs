@@ -181,6 +181,10 @@ impl Autoplayer {
             .filter_map(|task| Some((primary.contains(task), host.polls.get(task)?)))
             .flat_map(|(primary, polls)| polls.iter().map(move |call| (primary, call)));
         let mut primary_clicks: Vec<u32> = Vec::new();
+        // Whether the storyline's chain itself wants the creature led, or
+        // the held object taken somewhere.
+        let mut primary_goal = false;
+        let mut primary_carry = false;
         // Everything the focus tasks asked about this tick.
         let watched_objects: Vec<u32> = focus
             .iter()
@@ -247,6 +251,7 @@ impl Autoplayer {
                             }) && at != Vec3::ZERO
                             {
                                 goals.push((at, goal));
+                                primary_goal |= from_primary;
                             }
                         }
                         // Move the hand over what a script measures it against.
@@ -270,8 +275,10 @@ impl Autoplayer {
                         if let Some(held) = held {
                             if a.distance(held) < 0.01 && b != Vec3::ZERO {
                                 carry.push(b);
+                                primary_carry |= from_primary;
                             } else if b.distance(held) < 0.01 && a != Vec3::ZERO {
                                 carry.push(a);
+                                primary_carry |= from_primary;
                             }
                         }
                     }
@@ -364,7 +371,7 @@ impl Autoplayer {
                     {
                         carry.push(world.position(args[1].object()));
                     }
-                    "IS_LEASHED" if Some(args[0].object()) == world.creature => {
+                    "IS_LEASHED" if from_primary && Some(args[0].object()) == world.creature => {
                         let leashed = world.get(args[0].object()).is_some_and(|o| {
                             o.properties.contains_key(&super::creature::LEASHED_TO)
                         });
@@ -413,7 +420,9 @@ impl Autoplayer {
                     }
                     // Tie the leash to what a script wants the creature
                     // tied to, once the hand is over it.
-                    "IS_LEASHED_TO_OBJECT" if Some(args[0].object()) == leashed_creature => {
+                    "IS_LEASHED_TO_OBJECT"
+                        if from_primary && Some(args[0].object()) == leashed_creature =>
+                    {
                         let to = args[1].object();
                         if world.position(to).distance(hand) < 10.0 {
                             actions.push(Action::TieLeash(to));
@@ -722,6 +731,13 @@ impl Autoplayer {
             .or(stable.first())
             .copied();
         self.goals = goals.iter().map(|(_, goal)| *goal).collect();
+        // The storyline needs the creature led: put down whatever else the
+        // hand carries, so it can take the leash.
+        if primary_goal && !primary_carry && leashed_creature.is_none() && world.hand.held.is_some()
+        {
+            actions.retain(|action| !matches!(action, Action::Drop(_)));
+            actions.push(Action::Drop(world.hand.position));
+        }
         if goal.is_some()
             && leashed_creature.is_none()
             && now - self.last_leash > 20.0
