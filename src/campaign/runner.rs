@@ -254,8 +254,14 @@ fn trace_chain(campaign: &Campaign, chain: &[crate::lhvm::vm::TaskId]) {
         {
             match campaign.host.world.get(id) {
                 Some(o) => eprintln!(
-                    "   object {id}: {:?}/{} at {} alive {} name {:?}",
-                    o.kind, o.subtype, o.position, o.alive, o.name
+                    "   object {id}: {:?}/{} at {} alive {} name {:?} motion {:?} velocity {}",
+                    o.kind,
+                    o.subtype,
+                    o.position,
+                    o.alive,
+                    o.name,
+                    o.motion.as_ref().map(|m| m.target),
+                    o.velocity
                 ),
                 None => eprintln!("   object {id}: gone"),
             }
@@ -263,8 +269,12 @@ fn trace_chain(campaign: &Campaign, chain: &[crate::lhvm::vm::TaskId]) {
     }
     let camera = &campaign.host.world.camera;
     eprintln!(
-        "   camera {} focus {} owner {:?}",
-        camera.position, camera.focus, camera.owner
+        "   camera {} focus {} owner {:?} hand {} holding {:?}",
+        camera.position,
+        camera.focus,
+        camera.owner,
+        campaign.host.world.hand.position,
+        campaign.host.world.hand.held
     );
 }
 
