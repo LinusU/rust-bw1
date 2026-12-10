@@ -35,6 +35,7 @@ use crate::{
 };
 
 mod effect_view;
+mod movie_view;
 
 /// The running campaign, owned by the Bevy app.
 #[derive(Resource)]
@@ -188,6 +189,7 @@ pub fn run(
     }
     app.insert_resource(SceneClock::interactive())
         .insert_resource(effects)
+        .insert_resource(movie_view::MovieView::new(&install))
         .insert_resource(VillagerPlayback::interactive())
         .insert_resource(Game {
             campaign,
@@ -219,6 +221,7 @@ pub fn run(
                 player_camera,
                 player_hand,
                 save_and_load,
+                movie_view::show_movie,
                 advance_scripts,
                 sync_objects,
                 drive_creatures,
@@ -990,8 +993,8 @@ fn save_and_load(mut game: ResMut<Game>, mut keys: ResMut<ButtonInput<KeyCode>>,
     game.notice = Some((message, time.elapsed_secs_f64() + 4.0));
 }
 
-fn advance_scripts(mut game: ResMut<Game>, time: Res<Time>) {
-    if game.paused {
+fn advance_scripts(mut game: ResMut<Game>, movie: Res<movie_view::MovieView>, time: Res<Time>) {
+    if game.paused || movie.playing() {
         return;
     }
     let seconds = (time.delta_secs_f64()).min(0.25);

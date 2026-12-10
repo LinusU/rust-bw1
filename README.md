@@ -47,6 +47,10 @@ Without a path it loads the quick save. A save stores only what play
 changed and reads the scripts and lands again from the installation, so it
 needs the same 1.42 installation it was made with.
 
+The campaign's movies are Bink video, which the window plays through
+[ffmpeg](https://ffmpeg.org) if it is installed; Esc skips one. Without
+ffmpeg the screen stays black for a moment instead.
+
 To cast a one-shot miracle, tap it to ready it in the hand, then click where
 it should land. A food miracle fills the village store it lands on.
 
