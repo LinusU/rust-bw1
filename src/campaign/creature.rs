@@ -19,6 +19,8 @@ pub const CARRIED: i32 = 2000;
 pub const LEASHED_TO: i32 = 2001;
 /// Property slot holding the creature's development stage.
 pub const DEV_STAGE: i32 = 2002;
+/// The action a script last told the creature to do.
+pub const ACTION: i32 = 2003;
 
 fn vec3(args: &[Value], at: usize) -> Vec3 {
     Vec3::new(args[at].float(), args[at + 1].float(), args[at + 2].float())
@@ -122,7 +124,12 @@ pub fn call(
             {
                 object.properties.insert(CARRIED, with as f32);
             }
-            world.say(format!("creature action {action}"));
+            let previous = world
+                .get_mut(creature)
+                .and_then(|object| object.properties.insert(ACTION, action as f32));
+            if previous != Some(action as f32) {
+                world.say(format!("creature action {action}"));
+            }
             vec![]
         }
         "IN_CREATURE_HAND" => {
