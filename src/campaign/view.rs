@@ -308,7 +308,7 @@ fn setup_view(
         IsDefaultUiCamera,
         target,
         Projection::Perspective(PerspectiveProjection {
-            fov: 55.0_f32.to_radians(),
+            fov: LENS,
             near: 0.25,
             far: 14_000.0,
             ..default()
@@ -663,6 +663,14 @@ fn hand_pose(at: Vec3, eye: Vec3) -> Transform {
 /// Where the temple's hall is drawn: high above any land, out of sight.
 const TEMPLE_HALL: Vec3 = Vec3::new(0.0, 6000.0, 0.0);
 
+/// Where the camera rests in the temple's main room and which way it looks,
+/// found by matching the original's view of the buttons about the pool.
+const TEMPLE_REST: Vec3 = Vec3::new(0.0, 13.1, -15.5);
+const TEMPLE_GAZE: Vec3 = Vec3::new(0.0, -0.545, 0.839);
+const TEMPLE_LENS: f32 = 74.4 * std::f32::consts::PI / 180.0;
+/// How long the camera takes to settle there, in seconds.
+const TEMPLE_SETTLE: f32 = 1.5;
+
 /// The temple's hall and the camera's way into it.
 #[derive(Resource)]
 struct TempleHall {
@@ -685,6 +693,7 @@ fn temple_view(
     mut inverse_binds: ResMut<Assets<SkinnedMeshInverseBindposes>>,
     mut view: Query<&mut Transform, With<Camera3d>>,
     mut glows: Query<&mut Transform, (With<Glow>, Without<Camera3d>)>,
+    mut lens: Query<&mut Projection, With<Camera3d>>,
     mut visibility: Query<&mut Visibility>,
 ) {
     let world = game.campaign.world();
@@ -724,16 +733,33 @@ fn temple_view(
         };
     }
     let Some(since) = world.inside_temple else {
+        if let Ok(mut projection) = lens.single_mut()
+            && let Projection::Perspective(perspective) = &mut *projection
+            && perspective.fov != LENS
+        {
+            perspective.fov = LENS;
+        }
         return;
     };
     let step = ((world.time - since) as f32 / hall.seconds_per_pose).max(0.0);
     let index = (step as usize).min(hall.poses.len() - 1);
     let next = (index + 1).min(hall.poses.len() - 1);
     let blend = step.fract();
-    let (position, focus) = (
+    let (mut position, mut focus) = (
         hall.poses[index].0.lerp(hall.poses[next].0, blend),
         hall.poses[index].1.lerp(hall.poses[next].1, blend),
     );
+    // At the path's end the camera rises to look down on the pool.
+    let end = hall.poses.len() as f32 * hall.seconds_per_pose;
+    let settle = (((world.time - since) as f32 - end) / TEMPLE_SETTLE).clamp(0.0, 1.0);
+    let settle = settle * settle * (3.0 - 2.0 * settle);
+    position = position.lerp(TEMPLE_REST, settle);
+    focus = focus.lerp(TEMPLE_REST + TEMPLE_GAZE * 20.0, settle);
+    if let Ok(mut projection) = lens.single_mut()
+        && let Projection::Perspective(perspective) = &mut *projection
+    {
+        perspective.fov = LENS + (TEMPLE_LENS - LENS) * settle;
+    }
     if let Ok(mut transform) = view.single_mut() {
         *transform = Transform::from_translation(TEMPLE_HALL + position)
             .looking_at(TEMPLE_HALL + focus, Vec3::Y);
@@ -1081,6 +1107,8 @@ fn advance_scripts(mut game: ResMut<Game>, movie: Res<movie_view::MovieView>, ti
 /// World units for one unit of a creature mesh: a young creature, at scale
 /// 1, stands about seven units tall, as in the original's choosing scene.
 const CREATURE_SIZE: f32 = 0.1;
+/// The camera's field of view over the land, from top to bottom.
+const LENS: f32 = 55.0 * std::f32::consts::PI / 180.0;
 
 /// The original model a script object is drawn with, if it has a body.
 fn look(object: &super::world::Object) -> Option<Look> {
