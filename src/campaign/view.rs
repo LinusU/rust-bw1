@@ -25,7 +25,7 @@ use super::{
 };
 use crate::{
     game_font::{GameFonts, GameText, GameTextPlugin},
-    land_environment::{LandEnvironmentPlugin, LandSurface, SceneClock, Sky},
+    land_environment::{LandEnvironmentPlugin, LandSurface, SceneClock, Sky, SkyMood},
     land_props::{
         AnimalAnimationPlugin, CreatureActivity, CreatureAnimationPlugin, FootprintPlugin, Ground,
         LandProps, Look, ModelAssets, ModelLibrary, PropOrigin, VillagerAnimationPlugin,
@@ -1195,7 +1195,12 @@ fn drive_creatures(
     }
 }
 
-fn sync_camera(game: Res<Game>, mut view: Single<&mut Transform, With<Camera3d>>) {
+fn sync_camera(
+    game: Res<Game>,
+    mut mood: ResMut<SkyMood>,
+    mut view: Single<&mut Transform, With<Camera3d>>,
+) {
+    mood.0 = game.campaign.world().alignment;
     if game.campaign.world().inside_temple.is_some() {
         return;
     }

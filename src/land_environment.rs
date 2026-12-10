@@ -50,6 +50,7 @@ impl Plugin for LandEnvironmentPlugin {
         embedded_asset!(app, "land_surface.wesl");
         app.add_plugins(MaterialPlugin::<LandSurface>::default())
             .init_resource::<GlobalAmbientLight>()
+            .init_resource::<SkyMood>()
             .add_systems(Startup, |mut commands: Commands| {
                 commands.spawn((
                     Sun,
@@ -206,8 +207,8 @@ const SKY_TURN: f32 = 0.002;
 #[derive(Resource)]
 pub struct Sky {
     dome: Mesh,
-    /// Day, dusk and night, as RGB.
-    times: [Vec<[f32; 3]>; 3],
+    /// Day, dusk and night, as RGB, for a neutral, a good and an evil god.
+    times: [[Vec<[f32; 3]>; 3]; 3],
     side: u32,
 }
 
@@ -226,13 +227,28 @@ impl Sky {
                 })
                 .collect())
         };
+        let set = |names: [&str; 3]| -> io::Result<[Vec<[f32; 3]>; 3]> {
+            Ok([load(names[0])?, load(names[1])?, load(names[2])?])
+        };
         let times = [
-            load("Sky_Ntrl_Day.555")?,
-            load("Sky_Ntrl_Dusk.555")?,
-            load("Sky_Ntrl_Night.555")?,
+            set([
+                "Sky_Ntrl_Day.555",
+                "Sky_Ntrl_Dusk.555",
+                "Sky_Ntrl_Night.555",
+            ])?,
+            set([
+                "sky_good_day.555",
+                "sky_good_dusk.555",
+                "sky_good_night.555",
+            ])?,
+            set([
+                "sky_evil_day.555",
+                "sky_evil_dusk.555",
+                "sky_evil_night.555",
+            ])?,
         ];
-        let side = times[0].len().isqrt();
-        if side == 0 || times.iter().any(|t| t.len() != side * side) {
+        let side = times[0][0].len().isqrt();
+        if side == 0 || times.iter().flatten().any(|t| t.len() != side * side) {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
                 "sky textures are not square and alike",
@@ -246,13 +262,21 @@ impl Sky {
         })
     }
 
-    /// The sky with `weights` of day, dusk and night.
-    fn image(&self, weights: [f32; 3]) -> Image {
-        let mut pixels = Vec::with_capacity(self.times[0].len() * 4);
-        let [day, dusk, night] = &self.times;
-        for ((day, dusk), night) in day.iter().zip(dusk).zip(night) {
+    /// The sky with `weights` of day, dusk and night, over a god of
+    /// `alignment` from -1 (evil) to 1 (good).
+    fn image(&self, weights: [f32; 3], alignment: f32) -> Image {
+        let mut pixels = Vec::with_capacity(self.times[0][0].len() * 4);
+        let [neutral, good, evil] = &self.times;
+        let leaning = if alignment > 0.0 { good } else { evil };
+        let share = alignment.abs().min(1.0);
+        for texel in 0..neutral[0].len() {
             for c in 0..3 {
-                let mixed = day[c] * weights[0] + dusk[c] * weights[1] + night[c] * weights[2];
+                let mixed: f32 = (0..3)
+                    .map(|time| {
+                        let plain = neutral[time][texel][c];
+                        (plain + (leaning[time][texel][c] - plain) * share) * weights[time]
+                    })
+                    .sum();
                 pixels.push(mixed.round().min(255.0) as u8);
             }
             pixels.push(255);
@@ -321,8 +345,12 @@ fn read_dome(bytes: &[u8]) -> Option<Mesh> {
 #[derive(Component)]
 struct SkyDome {
     texture: Handle<Image>,
-    painted: [f32; 3],
+    painted: ([f32; 3], f32),
 }
+
+/// How good the sky's god is, from -1 (evil) to 1 (good).
+#[derive(Resource, Default)]
+pub struct SkyMood(pub f32);
 
 fn spawn_sky(
     mut commands: Commands,
@@ -339,7 +367,7 @@ fn spawn_sky(
         return;
     }
     let weights = [1.0, 0.0, 0.0];
-    let texture = images.add(sky.image(weights));
+    let texture = images.add(sky.image(weights, 0.0));
     commands.spawn((
         Mesh3d(meshes.add(sky.dome.clone())),
         MeshMaterial3d(materials.add(StandardMaterial {
@@ -351,7 +379,7 @@ fn spawn_sky(
         })),
         SkyDome {
             texture,
-            painted: weights,
+            painted: (weights, 0.0),
         },
         NotShadowCaster,
         NoFrustumCulling,
@@ -362,6 +390,7 @@ fn spawn_sky(
 fn paint_sky(
     clock: Res<SceneClock>,
     sky: Option<Res<Sky>>,
+    mood: Res<SkyMood>,
     mut domes: Query<(&mut SkyDome, &MeshMaterial3d<StandardMaterial>)>,
     mut images: ResMut<Assets<Image>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
@@ -375,11 +404,12 @@ fn paint_sky(
     let day = step(light.daylight * (1.0 - dusk));
     let weights = [day, dusk, (1.0 - day - dusk).max(0.0)];
     for (mut dome, material) in &mut domes {
-        if dome.painted == weights {
+        let painted = (weights, step(mood.0));
+        if dome.painted == painted {
             continue;
         }
-        dome.painted = weights;
-        let _ = images.insert(dome.texture.id(), sky.image(weights));
+        dome.painted = painted;
+        let _ = images.insert(dome.texture.id(), sky.image(weights, painted.1));
         // Touch the material so that it takes up the new texture.
         let _ = materials.get_mut(&material.0);
     }
