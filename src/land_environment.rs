@@ -121,15 +121,31 @@ impl SceneClock {
     }
 
     fn lighting(&self) -> Lighting {
+        let [day, dusk, night] = sky_weights(self.hour);
         let angle = (self.hour - 6.0) * std::f32::consts::TAU / 24.0;
-        let elevation = angle.sin();
+        let elevation = day * angle.sin().max(0.6) + dusk * 0.18 - night * 0.4;
         Lighting {
             direction: Vec3::new(angle.cos(), elevation, 0.44).normalize(),
             elevation,
-            daylight: smoothstep(-0.15, 0.45, elevation),
-            twilight: 1.0 - smoothstep(0.01, 0.42, elevation.abs()),
+            daylight: day + dusk * 0.35,
+            twilight: dusk,
         }
     }
+}
+
+/// The hours from midnight at which the original's sky is last night, first
+/// and last dusk, and first day; the evening mirrors them. They are the knots
+/// runblack.exe stretches a script's hour by.
+const SKY_HOURS: [f32; 4] = [3.5, 7.5, 8.0, 8.5];
+
+/// How much of the day, dusk and night skies show at `hour`.
+fn sky_weights(hour: f32) -> [f32; 3] {
+    let hour = hour.rem_euclid(24.0);
+    let from_midnight = hour.min(24.0 - hour);
+    let [night_ends, dusk_starts, dusk_ends, day_starts] = SKY_HOURS;
+    let after_night = smoothstep(night_ends, dusk_starts, from_midnight);
+    let day = smoothstep(dusk_ends, day_starts, from_midnight);
+    [day, after_night - day, 1.0 - after_night]
 }
 
 struct Lighting {
@@ -159,13 +175,13 @@ fn update_clock(time: Res<Time>, keys: Res<ButtonInput<KeyCode>>, mut clock: Res
         clock.hour += 24.0 * time.delta_secs() / 360.0;
     }
     if keys.just_pressed(KeyCode::Digit1) {
-        clock.hour = 6.5;
+        clock.hour = 7.7;
     }
     if keys.just_pressed(KeyCode::Digit2) {
         clock.hour = 12.0;
     }
     if keys.just_pressed(KeyCode::Digit3) {
-        clock.hour = 18.1;
+        clock.hour = 16.2;
     }
     if keys.just_pressed(KeyCode::Digit4) {
         clock.hour = 0.0;
@@ -201,12 +217,17 @@ fn update_lighting(
         1.0 - light.twilight * 0.56,
     );
     **transform = Transform::IDENTITY.looking_to(-light.direction, Vec3::Y);
-    ambient.color = Color::srgb(
-        0.38 + 0.49 * light.daylight + 0.12 * light.twilight,
+    // Dusk bathes the original's land in a warm orange.
+    let plain = LinearRgba::from(Color::srgb(
+        0.38 + 0.49 * light.daylight,
         0.53 + 0.39 * light.daylight,
-        0.90 + 0.10 * light.daylight - 0.17 * light.twilight,
-    );
-    ambient.brightness = 450.0 + 300.0 * light.daylight + 780.0 * light.twilight;
+        0.90 + 0.10 * light.daylight,
+    ));
+    ambient.color = plain
+        .mix(&LinearRgba::from(DUSK_LIGHT), light.twilight)
+        .into();
+    ambient.brightness =
+        450.0 + 300.0 * light.daylight + (DUSK_BRIGHTNESS - 450.0) * light.twilight;
     clear.0 = Color::srgb(
         0.04 + 0.57 * light.daylight + 0.32 * light.twilight,
         0.07 + 0.64 * light.daylight + 0.13 * light.twilight,
@@ -220,6 +241,10 @@ fn update_lighting(
         }
     }
 }
+
+/// The colour and strength of the light all round at dusk.
+const DUSK_LIGHT: Color = Color::srgb(1.0, 0.69, 0.42);
+const DUSK_BRIGHTNESS: f32 = 2_800.0;
 
 /// How much of a far thing the haze hides.
 const HAZE: f32 = 0.6;
@@ -441,10 +466,8 @@ fn paint_sky(
     let Some(sky) = sky else {
         return;
     };
-    let light = clock.lighting();
     let step = |value: f32| (value * SKY_STEPS).round() / SKY_STEPS;
-    let dusk = step(light.twilight);
-    let day = step(light.daylight * (1.0 - dusk));
+    let [day, dusk, _] = sky_weights(clock.hour).map(step);
     let weights = [day, dusk, (1.0 - day - dusk).max(0.0)];
     for (mut dome, material) in &mut domes {
         let painted = (weights, step(mood.0));
@@ -469,5 +492,18 @@ fn follow_camera(
     for mut dome in &mut domes {
         dome.translation = camera.translation;
         dome.rotation = Quat::from_rotation_y(clock.wave_seconds * SKY_TURN);
+    }
+}
+
+#[cfg(test)]
+mod sky_tests {
+    use super::sky_weights;
+
+    #[test]
+    fn the_sky_turns_at_the_original_hours() {
+        assert_eq!(sky_weights(12.0), [1.0, 0.0, 0.0]);
+        assert_eq!(sky_weights(7.75), [0.0, 1.0, 0.0]);
+        assert_eq!(sky_weights(16.25), [0.0, 1.0, 0.0]);
+        assert_eq!(sky_weights(0.0), [0.0, 0.0, 1.0]);
     }
 }
