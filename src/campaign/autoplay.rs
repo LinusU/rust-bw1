@@ -348,15 +348,17 @@ impl Autoplayer {
         }
         if actions.is_empty() && fly.is_none() && targets.is_empty() && now - self.last_throw > 1.5
         {
-            // With nothing else to do, win over towns the scripts watch.
+            // With nothing else to do, win over towns the scripts watch the
+            // owner or the player's belief of.
             let watched = host
                 .polls
                 .values()
                 .flatten()
-                .filter(|(index, args)| {
-                    NATIVES[*index].name == "GET_PROPERTY" && args[0].int() == property::PLAYER
+                .filter_map(|(index, args)| match NATIVES[*index].name {
+                    "GET_PROPERTY" if args[0].int() == property::PLAYER => Some(args[1].object()),
+                    "BELIEF_FOR_PLAYER" if args[1].int() == PLAYER as i32 => Some(args[0].object()),
+                    _ => None,
                 })
-                .map(|(_, args)| args[1].object())
                 .filter(|id| {
                     world.get(*id).is_some_and(|town| {
                         town.kind == ObjectType::Town && town.player != PLAYER as i32
