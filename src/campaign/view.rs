@@ -27,9 +27,9 @@ use crate::{
     game_font::{GameFonts, GameText, GameTextPlugin},
     land_environment::{LandEnvironmentPlugin, LandSurface, SceneClock, Sky, SkyMood},
     land_props::{
-        AnimalAnimationPlugin, CreatureActivity, CreatureAnimationPlugin, Doing, FootprintPlugin,
-        Glow, Grasp, Ground, LandProps, LayeredAnimationPlugin, LayeredRig, Look, ModelAssets,
-        ModelLibrary, PropOrigin, VillagerAnimationPlugin, VillagerPlayback,
+        AnimalAnimationPlugin, CreatureActivity, CreatureAnimationPlugin, Crop, Doing,
+        FootprintPlugin, Glow, Grasp, Ground, LandProps, LayeredAnimationPlugin, LayeredRig, Look,
+        ModelAssets, ModelLibrary, PropOrigin, VillagerAnimationPlugin, VillagerPlayback,
     },
     land_view::{spawn_terrain, world_position},
     land_villages::VillagerMotion,
@@ -235,6 +235,7 @@ pub fn run(
                 effect_view::draw_effects,
                 effect_view::tint_models,
                 vortex_view::draw_vortices,
+                grow_fields,
                 draw_ui,
                 draw_subtitles,
                 draw_captions,
@@ -554,6 +555,26 @@ fn visible_kind(kind: ObjectType) -> bool {
             | ObjectType::Dance
             | ObjectType::Field
     )
+}
+
+/// How long a field takes to ripen, in game seconds.
+const RIPENING: f64 = 600.0;
+
+/// Ripens the fields from when their land was loaded.
+fn grow_fields(
+    game: Res<Game>,
+    mut sown: Local<(String, f64)>,
+    mut fields: Query<(&Crop, &mut Transform)>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+) {
+    let world = game.campaign.world();
+    if sown.0 != world.land_name {
+        *sown = (world.land_name.clone(), world.time);
+    }
+    let ripeness = ((world.time - sown.1) / RIPENING) as f32;
+    for (crop, mut transform) in &mut fields {
+        crop.grow(ripeness, &mut transform, &mut materials);
+    }
 }
 
 fn script_controls_camera(world: &ScriptWorld) -> bool {

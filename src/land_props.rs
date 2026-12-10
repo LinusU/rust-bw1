@@ -14,6 +14,8 @@ pub use footprints::{Footprint, FootprintPlugin, Ground};
 pub use layered::{Doing, Grasp, LayeredAnimationPlugin, LayeredRig};
 pub use script_models::{Look, ModelAssets, ModelLibrary};
 pub use temple_glows::Glow;
+mod fields;
+pub use fields::Crop;
 pub use villagers::{AnimationMode, VillagerAnimationPlugin, VillagerPlayback};
 
 use std::{collections::BTreeMap, fs, io, path::Path};
@@ -119,6 +121,7 @@ enum PropKind {
     Forest,
     Building { timber: bool },
     Static,
+    Field,
     Citadel(usize),
     WorshipSite(usize),
     Villager(villagers::WalkClip, ResidentOrigin),
@@ -588,6 +591,8 @@ impl LandProps {
                     continue;
                 }
             }
+            let crop = matches!(placement.kind, PropKind::Field)
+                .then(|| Crop(parts.iter().map(|(_, material)| material.clone()).collect()));
             let prop = commands
                 .spawn((
                     placement.transform,
@@ -601,6 +606,9 @@ impl LandProps {
                 })
                 .id();
             painted(commands, prop);
+            if let Some(crop) = crop {
+                commands.entity(prop).insert(crop);
+            }
         }
         if let Some(villages) = self.villages {
             commands.insert_resource(villages);

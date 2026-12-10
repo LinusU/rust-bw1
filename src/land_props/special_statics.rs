@@ -97,7 +97,7 @@ pub(super) fn placement(
                 string(1)?,
                 number(3)?,
                 1.0,
-                PropKind::Static,
+                PropKind::Field,
             )
         }
         "CREATE_SPELL_DISPENSER" => {
