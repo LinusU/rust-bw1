@@ -32,6 +32,8 @@ use crate::{
     land_villages::VillagerMotion,
 };
 
+mod effect_view;
+
 /// The running campaign, owned by the Bevy app.
 #[derive(Resource)]
 struct Game {
@@ -147,7 +149,9 @@ pub fn run(
             ..default()
         }));
     }
+    let effects = effect_view::EffectView::new(&install);
     app.insert_resource(SceneClock::interactive())
+        .insert_resource(effects)
         .insert_resource(VillagerPlayback::interactive())
         .insert_resource(Game {
             campaign,
@@ -173,6 +177,7 @@ pub fn run(
                 sync_objects,
                 sync_camera,
                 temple_view,
+                effect_view::draw_effects,
                 draw_ui,
                 draw_captions,
             )

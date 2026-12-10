@@ -73,6 +73,8 @@ pub enum Look {
     Vortex,
     /// A mesh named in `Data/AllMeshes.h`.
     Named(&'static str),
+    /// A standalone L3D file, by its path under `Data`.
+    File(&'static str),
 }
 
 struct Loaded {
@@ -254,6 +256,10 @@ impl ModelLibrary {
                     Look::Reward => "Misc/coffre.l3d",
                     _ => "Spells/Meshes/Vortex.L3D",
                 })?;
+                return Ok(self.upload(model, &skins, assets, usize::MAX, None));
+            }
+            Look::File(path) => {
+                let (model, skins) = standalone(path)?;
                 return Ok(self.upload(model, &skins, assets, usize::MAX, None));
             }
             Look::Tree(index) => word(TREE_TABLE.record(&self.info, index)?, TREE_TABLE.mesh)?,
