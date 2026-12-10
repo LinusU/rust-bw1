@@ -9,7 +9,7 @@
 //! the campaign's effects lean on; rules it does not know are skipped.
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     fs,
     io::{self, Read},
     path::{Path, PathBuf},
@@ -946,6 +946,8 @@ struct Collection {
     emitted: HashMap<usize, i32>,
     created: bool,
     removed: bool,
+    /// Removed because the effect closed down.
+    closed_out: bool,
     /// Where the parent has been, newest first, for trails.
     path: Vec<Vec3>,
 }
@@ -1610,6 +1612,7 @@ impl Effect {
                     Rule::RemoveAfterClose { delay } if applies => {
                         if close_age.is_some_and(|age| age >= delay) {
                             collection.removed = true;
+                            collection.closed_out = true;
                         }
                     }
                     Rule::Collide if applies => {
@@ -1681,7 +1684,23 @@ impl Effect {
             }
             index += 1;
         }
+        self.remove_orphans();
         self.collections.retain(|c| !c.removed);
+    }
+
+    /// What a closed-down collection made goes with it, unless it has its
+    /// own way of ending.
+    fn remove_orphans(&mut self) {
+        let mut gone = HashSet::new();
+        // Parents come before what they made.
+        for collection in &mut self.collections {
+            let orphaned = collection.parent.is_some_and(|id| gone.contains(&id))
+                && !self.kind.ends_itself(collection.group);
+            if orphaned || collection.closed_out {
+                collection.removed = true;
+                gone.extend(collection.atoms.iter().map(|atom| atom.id));
+            }
+        }
     }
 
     /// The ribbons to draw now: lightning and beams.
@@ -1850,6 +1869,21 @@ impl Effect {
 }
 
 impl EffectKind {
+    /// Whether the atoms of `group` age or fade away by themselves.
+    fn ends_itself(&self, group: usize) -> bool {
+        self.rules.iter().any(|entry| {
+            entry.group == group
+                && matches!(
+                    entry.rule,
+                    Rule::RemoveOld { .. }
+                        | Rule::RemoveAfterClose { .. }
+                        | Rule::FadeAlpha { .. }
+                        | Rule::FadeCollection { .. }
+                        | Rule::FadeOnCondition { .. }
+                )
+        })
+    }
+
     /// The fall of the atoms in `group`.
     fn gravity(&self, group: usize) -> f32 {
         self.rules
@@ -1937,6 +1971,7 @@ impl Collection {
             emitted: HashMap::new(),
             created: false,
             removed: false,
+            closed_out: false,
         }
     }
 }
@@ -2021,6 +2056,59 @@ ENDCLASS\r
         }
         let puffs = effect.draws().count();
         assert_eq!(puffs, 4, "the emitter keeps at most four puffs");
+        effect.close_down();
+        for _ in 0..20 {
+            effect.update(0.1, &flat);
+        }
+        assert_eq!(effect.draws().count(), 0);
+        assert!(effect.finished());
+    }
+}
+
+#[cfg(test)]
+mod close_down_tests {
+    use super::*;
+
+    /// A root atom, removed a second after close down, that makes a sprite.
+    const TWO_LEVELS: &str = "\
+BEGINPROPERTIES
+PROPERTY InitiallyCreated ARRAY SIZE 2 1 0
+ENDPROPERTIES
+BEGINCLASS ParticleSpriteCreator Sprite
+BEGINPROPERTIES
+PROPERTY TextureFileName STRING spark.raw
+ENDPROPERTIES
+ENDCLASS
+BEGINCLASS CreateRuleAnAtom Root
+BEGINPROPERTIES
+PROPERTY Group INTEGER 0
+PROPERTY NextGroups ARRAY SIZE 1 1
+PROPERTY PCreator PERSIS_PNTR NULL_STRING
+ENDPROPERTIES
+ENDCLASS
+BEGINCLASS CreateRuleAnAtom Child
+BEGINPROPERTIES
+PROPERTY Group INTEGER 1
+PROPERTY PCreator PERSIS_PNTR Sprite
+ENDPROPERTIES
+ENDCLASS
+BEGINCLASS RemoveRuleAfterCloseDown Remove
+BEGINPROPERTIES
+PROPERTY Group INTEGER 0
+PROPERTY Delay FLOAT 1
+ENDPROPERTIES
+ENDCLASS
+";
+
+    #[test]
+    fn removing_a_closed_root_removes_what_it_made() {
+        let kind = Arc::new(compile(&parse_effect(TWO_LEVELS)));
+        let mut effect = Effect::new(kind, Vec3::ZERO, 1);
+        let flat = |_: f32, _: f32| 0.0;
+        for _ in 0..5 {
+            effect.update(0.1, &flat);
+        }
+        assert_eq!(effect.draws().count(), 1);
         effect.close_down();
         for _ in 0..20 {
             effect.update(0.1, &flat);
