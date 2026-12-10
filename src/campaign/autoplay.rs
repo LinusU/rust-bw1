@@ -19,6 +19,11 @@ const REACHED: f32 = 40.0;
 /// How long a reached goal yields to others, in seconds.
 const REACHED_MEMORY: f64 = 300.0;
 
+/// How close the camera must come for a place to count as visited.
+const VISITED: f32 = 60.0;
+/// How long a visited place yields to others, in seconds.
+const VISITED_MEMORY: f64 = 120.0;
+
 /// A pause this long between sounds starts a new sequence.
 const RING_GAP: f64 = 3.0;
 /// How long the player keeps trying to win over a town a script looked at.
@@ -46,6 +51,8 @@ pub struct Autoplayer {
     watched: std::collections::HashMap<u32, f64>,
     /// Where scripts measured the leashed creature against last tick.
     goals: Vec<Vec3>,
+    /// Places the camera has flown to, and when it got there.
+    visited: Vec<(Vec3, f64)>,
     /// Goals the creature has been led to, and when it got there.
     reached: Vec<(Vec3, f64)>,
     /// When the creature last landed a blow.
@@ -123,7 +130,8 @@ impl Autoplayer {
                     == Some(&super::creature::LEASHED_TO_HAND)
             })
         });
-        let mut fly: Option<Vec3> = None;
+        // Places scripts measure the camera against, newest task first.
+        let mut flights: Vec<Vec3> = Vec::new();
         let mut double_click = false;
         let mut pick_ups: Vec<u32> = Vec::new();
         let mut receptacle: Option<Vec3> = None;
@@ -183,9 +191,9 @@ impl Autoplayer {
                         };
                         if let Some(target) = other
                             && target != Vec3::ZERO
-                            && fly.is_none()
+                            && !flights.contains(&target)
                         {
-                            fly = Some(target);
+                            flights.push(target);
                         }
                         // Places a script measures the creature against, other
                         // than the hand and what it holds.
@@ -383,6 +391,23 @@ impl Autoplayer {
                 }
             }
         }
+        // Fly to where a script wants the camera. Once there, other places
+        // take their turn, so one script cannot hold the camera forever.
+        self.visited.retain(|(_, at)| now - at < VISITED_MEMORY);
+        for target in &flights {
+            if camera.distance(*target) < VISITED
+                && !self.visited.iter().any(|(v, _)| v.distance(*target) < 0.01)
+            {
+                self.visited.push((*target, now));
+            }
+        }
+        let unvisited = |target: &&Vec3| {
+            !self
+                .visited
+                .iter()
+                .any(|(v, _)| v.distance(**target) < 0.01)
+        };
+        let fly: Option<Vec3> = flights.iter().find(unvisited).or(flights.first()).copied();
         // A creature still holding something up that no script watches any
         // more is told to let go.
         if let Some(creature) = world.creature
