@@ -152,7 +152,12 @@ impl ModelLibrary {
                 .spawn((transform, Visibility::default()))
                 .with_children(|object| {
                     for (mesh, material) in &loaded.parts {
-                        object.spawn((Mesh3d(mesh.clone()), MeshMaterial3d(material.clone())));
+                        let mut part =
+                            object.spawn((Mesh3d(mesh.clone()), MeshMaterial3d(material.clone())));
+                        // A vortex is light, which throws no shadow.
+                        if look == Look::Vortex {
+                            part.insert(bevy::light::NotShadowCaster);
+                        }
                     }
                 })
                 .id();
