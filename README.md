@@ -51,7 +51,7 @@ cargo run --locked --release -- --campaign-headless /path/to/black-and-white-142
 The arguments are the game seconds to play and the land to start on. The
 run prints the dialogue and the story's progress. From Land 1, the stand-in
 player reaches the end of the campaign after about 6900 game seconds, which
-takes about a minute in a release build. Set `CAMPAIGN_TRACE=1`
+takes under half a minute in a release build. Set `CAMPAIGN_TRACE=1`
 to also print what the scripts wait for. `--capture-campaign` plays the
 same way, then saves a picture of the land it reached:
 
