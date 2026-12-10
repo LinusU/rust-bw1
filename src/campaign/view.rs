@@ -349,15 +349,16 @@ fn setup_ui(mut commands: Commands) {
         BackgroundColor(Color::NONE),
         FadeCurtain,
     ));
-    // Subtitles on a dim band across the foot of the screen.
+    // Subtitles on a dim band across the foot of the picture, just above
+    // where the lower widescreen bar comes.
     commands
         .spawn((
             Node {
                 position_type: PositionType::Absolute,
                 left: px(0),
                 right: px(0),
-                bottom: px(0),
-                padding: UiRect::axes(px(18), px(8)),
+                bottom: percent(12.5),
+                padding: UiRect::axes(px(18), px(6)),
                 flex_direction: FlexDirection::Column,
                 align_items: AlignItems::Center,
                 ..default()
@@ -1290,7 +1291,7 @@ const SUBTITLES: usize = 4;
 /// Each subtitle's size and brightness against the newest.
 const SUBTITLE_LOOKS: [(f32, f32); SUBTITLES] = [(1.0, 1.0), (0.82, 0.8), (0.72, 0.7), (0.66, 0.6)];
 /// The newest subtitle's line height, in window heights.
-const SUBTITLE_HEIGHT: f32 = 0.035;
+const SUBTITLE_HEIGHT: f32 = 0.03;
 
 /// Shows what is being said, with what was said before below it.
 fn draw_subtitles(
