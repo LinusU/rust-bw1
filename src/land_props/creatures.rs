@@ -42,6 +42,8 @@ const BASE: usize = 44;
 /// the seven body shapes.
 const TABLE: usize = BASE + 12 + 7 * 32;
 
+/// The rest height of the tiger's skeleton, which the others are brought to.
+const TALL: f32 = 79.4;
 const STAND: &str = "Cstand";
 const WALK: &str = "Wwalk";
 const RUN: &str = "Wrun";
@@ -105,7 +107,11 @@ struct CreatureClip {
     stride: f32,
 }
 
-pub(super) struct CreatureClips(HashMap<&'static str, CreatureClip>);
+pub(super) struct CreatureClips {
+    clips: HashMap<&'static str, CreatureClip>,
+    /// What brings this species' model to the common height.
+    size: f32,
+}
 
 impl CreatureClips {
     /// Reads the clips of the creature of `subtype` for its model's skeleton.
@@ -141,13 +147,16 @@ impl CreatureClips {
         if !clips.contains_key(STAND) {
             return Err(invalid("creature has no standing clip"));
         }
-        Ok(Self(clips))
+        Ok(Self {
+            clips,
+            size: TALL / rig.rest_height().max(1.0),
+        })
     }
 
     fn get(&self, name: &str) -> (&'static str, &CreatureClip) {
-        self.0
+        self.clips
             .get_key_value(name)
-            .or_else(|| self.0.get_key_value(STAND))
+            .or_else(|| self.clips.get_key_value(STAND))
             .map(|(name, clip)| (*name, clip))
             .expect("checked on reading")
     }
@@ -234,9 +243,18 @@ pub(super) fn spawn(
     bindposes: Handle<SkinnedMeshInverseBindposes>,
 ) -> Entity {
     let root = commands.spawn((transform, Visibility::default())).id();
+    // Young creatures of every species stand about as tall as each other,
+    // though their models do not.
+    let body = commands
+        .spawn((
+            Transform::from_scale(Vec3::splat(clips.size)),
+            Visibility::default(),
+            ChildOf(root),
+        ))
+        .id();
     let joints = spawn_skin(
         commands,
-        root,
+        body,
         model,
         &clips.get(STAND).1.clip,
         1.0,
@@ -306,7 +324,7 @@ fn animate_creatures(
         let mut rate = 1.0;
         let wanted = rig.once.unwrap_or(match activity {
             CreatureActivity::Move(speed) => {
-                let scale = transform.scale.x.max(0.01);
+                let scale = (transform.scale.x * clips.size).max(0.01);
                 let walk = clips.get(WALK).1;
                 // Keep the feet from sliding over the ground.
                 let pace = speed / scale;

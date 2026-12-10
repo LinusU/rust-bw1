@@ -178,6 +178,22 @@ impl Rig {
         &self.binds
     }
 
+    /// How tall the skeleton stands at rest, in model units.
+    pub(super) fn rest_height(&self) -> f32 {
+        let mut placed: Vec<(Mat3, Vec3)> = Vec::new();
+        for (&parent, &(turn, at)) in self.parents.iter().zip(&self.binds) {
+            placed.push(match parent {
+                Some(parent) => {
+                    let (turned, from) = placed[parent];
+                    (turned * turn, from + turned * at)
+                }
+                None => (turn, at),
+            });
+        }
+        let heights = placed.iter().map(|(_, at)| at.y);
+        heights.clone().fold(f32::MIN, f32::max) - heights.fold(f32::MAX, f32::min)
+    }
+
     pub fn len(&self) -> usize {
         self.parents.len()
     }
