@@ -1367,6 +1367,16 @@ const SUBTITLE_LOOKS: [(f32, f32); SUBTITLES] = [(1.0, 1.0), (0.82, 0.8), (0.72,
 /// The newest subtitle's line height, in window heights.
 const SUBTITLE_HEIGHT: f32 = 0.03;
 
+/// The colour the original writes a narrator's words in: the good advisor's
+/// pale gold, the evil one's rose, and white for everyone else.
+fn narrator_colour(narrator: &str) -> [f32; 3] {
+    match narrator {
+        "GOOD_SPIRIT" => [0.93, 0.93, 0.72],
+        "EVIL_SPIRIT" => [1.0, 0.7, 0.68],
+        _ => [1.0; 3],
+    }
+}
+
 /// Shows what is being said, with what was said before below it.
 fn draw_subtitles(
     game: Res<Game>,
@@ -1384,15 +1394,16 @@ fn draw_subtitles(
         && (!current.read || !host.line_finished())
     {
         let text_of = |id| {
-            host.text
-                .get(id)
-                .map_or_else(|| format!("<text {id}>"), |entry| entry.text.clone())
+            host.text.get(id).map_or_else(
+                || (format!("<text {id}>"), [1.0; 3]),
+                |entry| (entry.text.clone(), narrator_colour(&entry.narrator)),
+            )
         };
         said.push(
             current
                 .temporary
                 .clone()
-                .unwrap_or_else(|| text_of(current.text)),
+                .map_or_else(|| text_of(current.text), |text| (text, [1.0; 3])),
         );
         let mut earlier = world.dialogue.history.iter().rev().peekable();
         if current.temporary.is_none() {
@@ -1413,11 +1424,14 @@ fn draw_subtitles(
     let texts: Vec<GameText> = (0..SUBTITLES)
         .map(|age| {
             let (size, light) = SUBTITLE_LOOKS[age];
+            let (text, [r, g, b]) = said
+                .get(age)
+                .map_or((String::new(), [1.0; 3]), |(t, c)| (display_text(t), *c));
             GameText {
-                text: said.get(age).map_or(String::new(), |t| display_text(t)),
+                text,
                 height: newest * size,
                 wrap,
-                colour: Color::srgb(light, light, light),
+                colour: Color::srgb(r * light, g * light, b * light),
             }
         })
         .collect();
