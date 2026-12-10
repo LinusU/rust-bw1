@@ -219,7 +219,10 @@ pub fn call(
             }
             vec![]
         }
-        "IS_CREATURE_AVAILABLE" => vec![Value::Bool(true)],
+        // (creature type): whether the player unlocked this bonus
+        // creature online. Only the creature breeder asks, and on an install
+        // that unlocked none it offers no creatures.
+        "IS_CREATURE_AVAILABLE" => vec![Value::Bool(false)],
         "IS_FIGHTING" => vec![Value::Bool(world.is_fighting(a[0].object()))],
         "GET_CREATURE_FIGHT_ACTION" => {
             vec![Value::Float(world.fight_action(a[0].object()) as f32)]
