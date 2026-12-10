@@ -315,7 +315,10 @@ pub struct Challenge {
 
 #[derive(Clone, Debug)]
 pub struct ScreenText {
-    pub text: i32,
+    pub text: String,
+    /// Left, top, width and height as fractions of the screen, then the
+    /// letter height as a fraction of the screen height.
+    pub frame: [f32; 5],
     pub started: f64,
     pub duration: f32,
     pub permanent: bool,

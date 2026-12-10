@@ -181,6 +181,7 @@ pub fn run(
                 sync_objects,
                 sync_camera,
                 draw_ui,
+                draw_captions,
             )
                 .chain(),
         );
@@ -343,15 +344,12 @@ fn setup_ui(mut commands: Commands) {
             ));
         });
     commands.spawn((
-        Text::new(""),
-        TextFont::from_font_size(24.0),
-        TextColor(Color::srgb(1.0, 0.95, 0.8)),
-        TextLayout::justify(Justify::Center),
         Node {
             position_type: PositionType::Absolute,
-            top: percent(16),
-            left: percent(10),
-            right: percent(10),
+            left: px(0),
+            right: px(0),
+            top: px(0),
+            bottom: px(0),
             ..default()
         },
         Caption,
@@ -932,6 +930,48 @@ fn speaker_name(narrator: &str) -> String {
         .unwrap_or_default()
 }
 
+/// Lays out the texts scripts draw on the screen, such as the credits,
+/// in the frames the scripts give them.
+fn draw_captions(
+    mut commands: Commands,
+    game: Res<Game>,
+    window: Single<&Window, With<PrimaryWindow>>,
+    root: Single<Entity, With<Caption>>,
+    mut shown: Local<Vec<(String, [u32; 5])>>,
+) {
+    let texts: Vec<_> = game
+        .campaign
+        .world()
+        .screen_texts
+        .iter()
+        .map(|text| (text.text.clone(), text.frame.map(f32::to_bits)))
+        .collect();
+    if *shown == texts {
+        return;
+    }
+    let height = window.height();
+    commands.entity(*root).despawn_children();
+    commands.entity(*root).with_children(|root| {
+        for (text, frame) in &texts {
+            let [left, top, width, _, size] = frame.map(f32::from_bits);
+            root.spawn((
+                Text::new(display_text(text)),
+                TextFont::from_font_size((size * height).clamp(10.0, 72.0)),
+                TextColor(Color::srgb(1.0, 0.95, 0.8)),
+                TextLayout::justify(Justify::Center),
+                Node {
+                    position_type: PositionType::Absolute,
+                    left: percent(left * 100.0),
+                    top: percent(top * 100.0),
+                    width: percent(width * 100.0),
+                    ..default()
+                },
+            ));
+        }
+    });
+    *shown = texts;
+}
+
 #[allow(clippy::type_complexity)]
 fn draw_ui(
     game: Res<Game>,
@@ -958,15 +998,6 @@ fn draw_ui(
             With<DialogueText>,
             Without<DialogueSpeaker>,
             Without<Caption>,
-            Without<StatusLine>,
-        ),
-    >,
-    mut caption: Single<
-        &mut Text,
-        (
-            With<Caption>,
-            Without<DialogueText>,
-            Without<DialogueSpeaker>,
             Without<StatusLine>,
         ),
     >,
@@ -1014,12 +1045,6 @@ fn draw_ui(
         }
         _ => **dialogue = Visibility::Hidden,
     }
-    caption.0 = world
-        .screen_texts
-        .iter()
-        .map(|text| display_text(&host.text_of(text.text)))
-        .collect::<Vec<_>>()
-        .join("\n");
     let challenges: Vec<String> = world
         .challenges
         .iter()
@@ -1053,9 +1078,6 @@ fn draw_ui(
     } else {
         Color::srgba(r, g, b, level)
     };
-    if let Some((movie, _)) = world.movie {
-        caption.0 = format!("[ movie {movie} ]");
-    }
     **temple = if world.inside_temple.is_some() {
         Visibility::Visible
     } else {

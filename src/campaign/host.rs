@@ -535,14 +535,22 @@ impl CampaignHost {
             }
             "TEXT_READ" => boolean(self.line_finished()),
             "GAME_DRAW_TEXT" | "GAME_DRAW_TEMP_TEXT" => {
+                // (string, left, top, width, height, letter height, fade
+                // seconds)
                 let id = a[0].int();
+                let text = context
+                    .program
+                    .string_starting_at(id.max(0) as u32)
+                    .or_else(|| self.text.get(id).map(|entry| entry.text.clone()))
+                    .unwrap_or_default();
+                let frame = [1, 2, 3, 4, 5].map(|at| a[at].float());
                 world.screen_texts.push(ScreenText {
-                    text: id,
+                    text: text.clone(),
+                    frame,
                     started: now,
                     duration: if name == "GAME_DRAW_TEXT" { 8.0 } else { 4.0 },
                     permanent: false,
                 });
-                let text = self.text_of(id);
                 self.world.say(format!("caption: {text}"));
                 vec![]
             }

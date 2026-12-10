@@ -319,6 +319,18 @@ impl Chl {
         let end = rest.iter().position(|&byte| byte == 0)?;
         Some(rest[..end].iter().map(|&byte| byte as char).collect())
     }
+
+    /// The string constant that starts at `offset`, if one does. Natives
+    /// such as `GAME_DRAW_TEXT` take either a text id or a string constant
+    /// in the same argument; a text id rarely lands on the start of one.
+    pub fn string_starting_at(&self, offset: u32) -> Option<String> {
+        let offset = offset as usize;
+        if offset > 0 && *self.data.get(offset - 1)? != 0 {
+            return None;
+        }
+        self.string_at(offset as u32)
+            .filter(|text| !text.is_empty())
+    }
 }
 
 #[cfg(test)]
