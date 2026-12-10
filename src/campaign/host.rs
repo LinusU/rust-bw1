@@ -165,6 +165,10 @@ impl CampaignHost {
             PLAYER => object.player as f32,
             BUILT => object.built,
             X => object.position.x,
+            // A challenge scroll's height is how high it floats.
+            Y if object.kind == ObjectType::Highlight => {
+                object.position.y - world.height(object.position.x, object.position.z)
+            }
             Y => object.position.y,
             Z => object.position.z,
             DEATH => (!object.alive) as u8 as f32,
@@ -193,6 +197,9 @@ impl CampaignHost {
         use property::*;
         let held = self.world.hand.held;
         let players_creature = self.world.creature == Some(id);
+        let ground = self.world.get(id).map_or(0.0, |object| {
+            self.world.height(object.position.x, object.position.z)
+        });
         let Some(object) = self.world.get_mut(id) else {
             return;
         };
@@ -214,6 +221,7 @@ impl CampaignHost {
             PLAYER => object.player = value as i32,
             BUILT => object.built = value,
             X => object.position.x = value,
+            Y if object.kind == ObjectType::Highlight => object.position.y = ground + value,
             Y => object.position.y = value,
             Z => object.position.z = value,
             IN_HAND => {
