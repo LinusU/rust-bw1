@@ -2,6 +2,7 @@
 
 pub mod autoplay;
 pub mod creature;
+pub mod effects;
 pub mod host;
 pub mod map;
 pub mod runner;

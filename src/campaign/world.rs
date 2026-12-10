@@ -409,9 +409,35 @@ pub struct World {
     pub inside_temple: Option<f64>,
     /// Running totals of player camera input, read with `GET_TOTAL_EVENTS`.
     pub events: std::collections::HashMap<i32, f32>,
+    /// Visual effects running on the land.
+    pub effects: Vec<VisualEffect>,
+    next_effect: u64,
     pub log: Vec<String>,
     pub verbose: bool,
 }
+
+/// A particle effect from `Data/Spells/ZSpellFiles` running on the land.
+#[derive(Clone, Debug)]
+pub struct VisualEffect {
+    /// Tells effects apart, even across lands.
+    pub serial: u64,
+    /// The effect file, such as `SF_Smoke`.
+    pub file: &'static str,
+    pub position: Vec3,
+    /// The object it sits on, if any.
+    pub follow: Option<u32>,
+    /// The object scripts hold for it; deleting that ends the effect.
+    pub handle: Option<u32>,
+    /// When it started.
+    pub started: f64,
+    /// When it starts winding down.
+    pub until: f64,
+}
+
+/// How long effects last that nothing ends, in seconds.
+pub const EFFECT_SECONDS: f64 = 4.0;
+/// How long a wound-down effect is kept for its last atoms to fade.
+const EFFECT_AFTERGLOW: f64 = 20.0;
 
 /// The human player's number.
 pub const PLAYER: usize = 1;
@@ -578,6 +604,8 @@ impl World {
             events: Default::default(),
             log: Vec::new(),
             verbose: false,
+            effects: Vec::new(),
+            next_effect: 1,
         }
     }
 
@@ -597,6 +625,7 @@ impl World {
         self.fight_moves.clear();
         self.fight_hits.clear();
         self.screen_texts.clear();
+        self.effects.clear();
         self.hand.held = None;
         self.land_name = name.to_owned();
         self.landscape = Some(landscape);
@@ -716,6 +745,37 @@ impl World {
             return Vec3::ZERO;
         }
         self.get(id).map_or(Vec3::ZERO, |object| object.position)
+    }
+
+    /// Starts the effect `file` at `position` for `seconds`, or for
+    /// [`EFFECT_SECONDS`] when `seconds` is not positive.
+    pub fn start_effect(
+        &mut self,
+        file: &'static str,
+        position: Vec3,
+        follow: Option<u32>,
+        handle: Option<u32>,
+        seconds: f32,
+    ) {
+        let seconds = if seconds > 0.0 {
+            seconds as f64
+        } else {
+            EFFECT_SECONDS
+        };
+        self.say(format!(
+            "effect {file} at {:.0},{:.0} for {seconds:.0}s",
+            position.x, position.z
+        ));
+        self.effects.push(VisualEffect {
+            serial: self.next_effect,
+            file,
+            position,
+            follow,
+            handle,
+            started: self.time,
+            until: self.time + seconds,
+        });
+        self.next_effect += 1;
     }
 
     pub fn delete(&mut self, id: u32) {
@@ -860,6 +920,9 @@ impl World {
             {
                 store.resources[resource::FOOD] += MIRACLE_FOOD;
             }
+        }
+        if let Some(file) = super::effects::miracle(subtype) {
+            self.start_effect(file, at, None, None, 0.0);
         }
         self.say(format!("miracle {subtype} cast at {:.0},{:.0}", at.x, at.z));
         self.delete(id);
@@ -1356,6 +1419,20 @@ impl World {
             self.game_hour = (self.game_hour + seconds / 60.0) % 24.0;
         }
         let now = self.time;
+        for effect in &mut self.effects {
+            let ended = [effect.handle, effect.follow]
+                .into_iter()
+                .flatten()
+                .any(|id| !self.objects.contains_key(&id));
+            if ended {
+                effect.until = effect.until.min(now);
+            }
+            if let Some(position) = effect.follow.and_then(|id| self.objects.get(&id)) {
+                effect.position = position.position;
+            }
+        }
+        self.effects
+            .retain(|effect| now < effect.until + EFFECT_AFTERGLOW);
         if let Some(mv) = &self.camera.position_move {
             let (at, done) = mv.at(now);
             self.camera.position = at;

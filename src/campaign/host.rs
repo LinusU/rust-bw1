@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 use bevy::math::{Vec2, Vec3};
 
 use super::{
+    effects,
     text::TextTable,
     world::{CameraMove, Challenge, Fade, Highlight, Line, Motion, ObjectType, ScreenText, World},
 };
@@ -1052,11 +1053,21 @@ impl CampaignHost {
             "GET_OBJECT_WHICH_HIT" | "GET_HIT_OBJECT" => object(0),
             "GET_TIME_SINCE_OBJECT_ATTACKED" => float(1.0e6),
             "SPECIAL_EFFECT_POSITION" => {
-                let id = world.create(ObjectType::Marker, -1, vec3(a, 1));
+                let at = vec3(a, 1);
+                let id = world.create(ObjectType::Marker, -1, at);
+                if let Some(file) = effects::spot_visual(a[0].int()) {
+                    world.start_effect(file, at, None, Some(id), a[4].float());
+                }
                 object(id)
             }
             "SPECIAL_EFFECT_OBJECT" => {
-                object(world.create(ObjectType::Marker, -1, world.position(a[1].object())))
+                let target = a[1].object();
+                let id = world.create(ObjectType::Marker, -1, world.position(target));
+                if let Some(file) = effects::spot_visual(a[0].int()) {
+                    let at = world.position(target);
+                    world.start_effect(file, at, Some(target), Some(id), a[2].float());
+                }
+                object(id)
             }
             "PLAYED" => boolean(true),
             "PLAYED_PERCENTAGE" => float(1.0),
@@ -1267,7 +1278,18 @@ impl CampaignHost {
             "GET_MANA_FOR_SPELL" => float(0.0),
             "SPELL_AT_POS" | "SPELL_AT_POINT" | "SPELL_AT_THING" => {
                 // The effect of a spell a script casts, not one to take.
-                let id = world.create(ObjectType::OneShotSpell, -1, Vec3::ZERO);
+                let (at, follow, seconds) = match name {
+                    "SPELL_AT_POS" => (vec3(a, 1), None, a[8].float()),
+                    "SPELL_AT_POINT" => (vec3(a, 1), None, 0.0),
+                    _ => {
+                        let target = a[1].object();
+                        (world.position(target), Some(target), a[6].float())
+                    }
+                };
+                let id = world.create(ObjectType::OneShotSpell, -1, at);
+                if let Some(file) = effects::magic(a[0].int()) {
+                    world.start_effect(file, at, follow, Some(id), seconds);
+                }
                 if let Some(spell) = world.get_mut(id) {
                     spell.pickupable = false;
                 }
