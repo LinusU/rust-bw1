@@ -242,8 +242,11 @@ pub fn spawns(commands: &[Command], land: &Landscape) -> Vec<Spawn> {
             }
             "CREATE_ANIMATED_STATIC" => {
                 if let Some(at) = point(0) {
+                    // Scripts find these as features, such as the gate
+                    // stone plinth.
                     out.push(Spawn {
                         name: a.get(1).cloned().unwrap_or_default(),
+                        alias: Some(ObjectType::Feature),
                         ..spawn(ObjectType::AnimatedStatic, -1, at)
                     });
                 }
