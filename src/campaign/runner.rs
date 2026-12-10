@@ -258,14 +258,16 @@ fn trace_chain(campaign: &Campaign, chain: &[crate::lhvm::vm::TaskId]) {
         {
             match campaign.host.world.get(id) {
                 Some(o) => eprintln!(
-                    "   object {id}: {:?}/{} at {} alive {} name {:?} motion {:?} velocity {}",
+                    "   object {id}: {:?}/{} at {} alive {} name {:?} motion {:?} velocity {} pickupable {} properties {:?}",
                     o.kind,
                     o.subtype,
                     o.position,
                     o.alive,
                     o.name,
                     o.motion.as_ref().map(|m| m.target),
-                    o.velocity
+                    o.velocity,
+                    o.pickupable,
+                    o.properties
                 ),
                 None => eprintln!("   object {id}: gone"),
             }
