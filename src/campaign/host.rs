@@ -569,6 +569,8 @@ impl CampaignHost {
                 vec![]
             }
             "SET_FADE" => {
+                let by = context.script.name.clone();
+                world.say(format!("{by} fades out over {}s", a[3].float()));
                 world.fade = Fade {
                     target: 1.0,
                     from: world.fade.level(now),
@@ -579,6 +581,8 @@ impl CampaignHost {
                 vec![]
             }
             "SET_FADE_IN" => {
+                let by = context.script.name.clone();
+                world.say(format!("{by} fades in over {}s", a[0].float()));
                 world.fade = Fade {
                     target: 0.0,
                     from: world.fade.level(now),
