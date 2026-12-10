@@ -69,6 +69,8 @@ pub struct Autoplayer {
     last_punch: f64,
     /// Throws made to win over each town.
     impressed: std::collections::BTreeMap<u32, u32>,
+    /// The store a script last checked the contents of.
+    checked_store: Option<u32>,
     /// Fight moves made, to alternate dodges and strikes.
     punches: u32,
     /// When the player last put the leash on or took it off.
@@ -680,20 +682,26 @@ impl Autoplayer {
         {
             actions.push(Action::PickUp(id));
         }
-        // A food miracle in hand with nowhere else to go feeds the nearest
-        // village store.
+        // A food miracle in hand with nowhere else to go feeds the store a
+        // script last checked, or else the nearest village store.
         if carry.is_empty()
             && let Some(spell) = world.hand.held.and_then(|id| world.get(id))
             && spell.kind == ObjectType::OneShotSpell
             && spell.subtype == super::world::miracle::FOOD
-            && let Some(store) = world
-                .objects
-                .values()
+            && let Some(store) = self
+                .checked_store
+                .and_then(|id| world.get(id))
                 .filter(|o| o.alive && o.is_store())
-                .min_by(|a, b| {
-                    a.position
-                        .distance(hand)
-                        .total_cmp(&b.position.distance(hand))
+                .or_else(|| {
+                    world
+                        .objects
+                        .values()
+                        .filter(|o| o.alive && o.is_store())
+                        .min_by(|a, b| {
+                            a.position
+                                .distance(hand)
+                                .total_cmp(&b.position.distance(hand))
+                        })
                 })
         {
             carry.push(store.position);
@@ -720,6 +728,9 @@ impl Autoplayer {
         // Remember the towns scripts check the owner or the player's
         // belief of: some only look every few seconds.
         for (index, args) in host.polls.values().flatten() {
+            if NATIVES[*index].name == "GET_RESOURCE" {
+                self.checked_store = Some(args[1].object());
+            }
             let town = match NATIVES[*index].name {
                 "GET_PROPERTY" if args[0].int() == property::PLAYER => args[1].object(),
                 "BELIEF_FOR_PLAYER" if args[1].int() == PLAYER as i32 => args[0].object(),
