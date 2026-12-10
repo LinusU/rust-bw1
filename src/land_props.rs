@@ -189,6 +189,11 @@ impl TextureSource {
     }
 }
 
+/// Where a prop was placed by the land script, so a script object at the
+/// same spot can drive it.
+#[derive(Component, Clone, Copy)]
+pub struct PropOrigin(pub Vec3);
+
 #[derive(Resource)]
 pub struct LandProps {
     placements: Vec<Placement>,
@@ -446,6 +451,9 @@ impl LandProps {
                     &self.animations,
                     bindposes.clone(),
                 );
+                commands
+                    .entity(entity)
+                    .insert(PropOrigin(placement.transform.translation));
                 if physics {
                     commands
                         .entity(entity)
@@ -482,11 +490,9 @@ impl LandProps {
                         })
                         .id()
                 };
-                commands.entity(entity).insert(Animal::new(
-                    kind,
-                    town,
-                    placement.transform.translation,
-                    index as u32,
+                commands.entity(entity).insert((
+                    Animal::new(kind, town, placement.transform.translation, index as u32),
+                    PropOrigin(placement.transform.translation),
                 ));
                 continue;
             }
@@ -500,6 +506,7 @@ impl LandProps {
                     let mut root = placement.transform;
                     root.scale = Vec3::ONE;
                     let mut tree = commands.spawn(tree_body(height, radius, root));
+                    tree.insert(PropOrigin(placement.transform.translation));
                     if matches!(placement.kind, PropKind::DeadTree) {
                         tree.insert(DeadTree);
                     } else {
@@ -537,6 +544,7 @@ impl LandProps {
                     let mut actor = commands.spawn((
                         placement.transform,
                         Visibility::default(),
+                        PropOrigin(placement.transform.translation),
                         VillageBuilding {
                             radius: (hi - lo).max_element() * 0.5,
                         },
@@ -551,13 +559,17 @@ impl LandProps {
                     continue;
                 }
             }
-            for (mesh, material) in parts {
-                commands.spawn((
-                    Mesh3d(mesh.clone()),
-                    MeshMaterial3d(material.clone()),
+            commands
+                .spawn((
                     placement.transform,
-                ));
-            }
+                    Visibility::default(),
+                    PropOrigin(placement.transform.translation),
+                ))
+                .with_children(|prop| {
+                    for (mesh, material) in parts {
+                        prop.spawn((Mesh3d(mesh.clone()), MeshMaterial3d(material.clone())));
+                    }
+                });
         }
         if let Some(villages) = self.villages {
             commands.insert_resource(villages);
