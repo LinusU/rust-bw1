@@ -627,7 +627,7 @@ fn hand_pose(at: Vec3, eye: Vec3) -> Transform {
     let ahead = (at - eye).with_y(0.0).normalize_or(Vec3::Z);
     // Fingers raised, so that the viewer sees the back of the hand rather
     // than looking along it.
-    let fingers = (ahead + Vec3::Y * 0.45).normalize();
+    let fingers = (ahead + Vec3::Y * 0.15).normalize();
     let across = ahead.cross(Vec3::Y).normalize_or(Vec3::X);
     let rotation = Quat::from_mat3(&Mat3::from_cols(across, fingers, across.cross(fingers)));
     let scale = eye.distance(at) * SCREEN_SHARE;
