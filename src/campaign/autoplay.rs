@@ -312,7 +312,6 @@ impl Autoplayer {
                     "GET_PROPERTY" if args[0].int() == property::IN_HAND => {
                         let id = args[1].object();
                         if world.hand.held.is_none()
-                            && leashed_creature.is_none()
                             && world
                                 .get(id)
                                 .is_some_and(|o| o.pickupable && o.kind != ObjectType::Creature)
@@ -358,6 +357,7 @@ impl Autoplayer {
         // Clicking a sounded-out object out of turn would break the sequence.
         let pending = self.replayed < self.sequence.len();
         let click = click.filter(|id| !(pending && self.sequence.contains(id)));
+        let wants_fetch = leash_click.is_some();
         let leash_click =
             leash_click.filter(|id| self.clicks.get(id).is_none_or(|(at, _)| now - at > 1.5));
         if let Some(id) = replay.or(leash_click).or(click.filter(|_| !hold_lock)) {
@@ -368,6 +368,11 @@ impl Autoplayer {
         }
         if punch {
             actions.push(Action::Punch);
+        }
+        // When a script waits for the leashed creature to fetch something,
+        // the hand must not take it instead.
+        if wants_fetch {
+            pick_ups.clear();
         }
         // Pick up one thing, preferring what has been tried least: a script
         // may watch several objects when only one of them is wanted.
