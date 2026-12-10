@@ -382,6 +382,23 @@ impl Vm {
             }
             index += 1;
         }
+        // Tasks outlive the task that started them; they pass to its parent
+        // so each still traces back to the script that began the chain.
+        let ended: Vec<(TaskId, Option<TaskId>)> = self
+            .tasks
+            .iter()
+            .filter(|task| task.stopped)
+            .map(|task| (task.id, task.parent))
+            .collect();
+        if !ended.is_empty() {
+            for task in self.tasks.iter_mut().filter(|task| !task.stopped) {
+                while let Some((_, grandparent)) =
+                    ended.iter().find(|(id, _)| Some(*id) == task.parent)
+                {
+                    task.parent = *grandparent;
+                }
+            }
+        }
         self.tasks.retain(|task| !task.stopped);
     }
 
