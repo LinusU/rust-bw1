@@ -237,6 +237,10 @@ impl ModelLibrary {
             for part in &mut model.parts {
                 part.material.unlit = true;
             }
+            temple_glows::light_hall(
+                &self.install,
+                model.parts.iter_mut().map(|part| &mut part.mesh),
+            )?;
             parts.extend(
                 self.upload(model, &embedded_skins(&bytes)?, assets, usize::MAX, None)
                     .parts,

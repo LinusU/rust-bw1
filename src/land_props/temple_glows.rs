@@ -1,4 +1,4 @@
-//! The flames of the temple's candles and braziers.
+//! The temple's lights, and the flames of its candles and braziers.
 //!
 //! `Data/Citadel/engine/main.glw` lists the hall's lights: a record length,
 //! then one record each of a kind, a colour, a place in the hall's frame
@@ -13,6 +13,7 @@ use std::{fs, io, path::Path};
 use bevy::{
     asset::RenderAssetUsages,
     light::{NotShadowCaster, NotShadowReceiver},
+    mesh::VertexAttributeValues,
     prelude::*,
     render::render_resource::{Extent3d, TextureDimension, TextureFormat},
 };
@@ -37,6 +38,106 @@ pub struct Glow;
 struct Flame {
     position: Vec3,
     width: f32,
+}
+
+/// The light the hall has with no lamp near.
+const AMBIENT: Vec3 = Vec3::new(0.018, 0.018, 0.022);
+/// How far below the hall's floor the darkness under it lies.
+const UNDERSIDE: f32 = -40.0;
+/// How strongly the lamps light it. The file gives no reach or strength, so
+/// these are judged by eye from the original's hall.
+const STRENGTH: f32 = 0.11;
+
+struct Lamp {
+    position: Vec3,
+    colour: Vec3,
+    /// How far off its light has fallen to half.
+    reach: f32,
+    /// The way a spot points.
+    aim: Option<Vec3>,
+}
+
+impl Lamp {
+    /// What the lamp adds to a surface at `point` facing along `normal`.
+    fn on(&self, point: Vec3, normal: Vec3) -> Vec3 {
+        let to = self.position - point;
+        let distance = to.length().max(0.01);
+        // Faces are drawn from both sides, so either may be lit.
+        let facing = 0.3 + 0.7 * normal.dot(to / distance).abs();
+        let beam = self.aim.map_or(1.0, |aim| {
+            let along = aim.dot(-to / distance);
+            ((along - 0.7) / 0.2).clamp(0.0, 1.0)
+        });
+        self.colour * facing * beam / (1.0 + (distance / self.reach).powi(2))
+    }
+}
+
+fn lamps(bytes: &[u8]) -> io::Result<Vec<Lamp>> {
+    let stride = word(bytes, 0)?;
+    if stride < NAME.0 + NAME.1 {
+        return Err(invalid("invalid temple light records"));
+    }
+    let mut lamps = Vec::new();
+    for record in bytes[4..].chunks_exact(stride) {
+        let name = section(record, NAME.0, NAME.1, 1)?;
+        // The sun's place is outside the hall.
+        if name.starts_with(b"SUN") {
+            continue;
+        }
+        let float = |at: usize| f32::from_le_bytes(record[at..at + 4].try_into().unwrap());
+        let point = |at: usize| Vec3::new(float(at), float(at + 4), -float(at + 8));
+        let position = point(16);
+        let reach = if name.starts_with(b"candle") {
+            2.5
+        } else if name.starts_with(b"tripod") {
+            5.0
+        } else {
+            14.0
+        };
+        lamps.push(Lamp {
+            position,
+            colour: Vec3::new(float(4), float(8), float(12)),
+            reach,
+            aim: (word(record, 0)? == 1).then(|| (point(28) - position).normalize_or_zero()),
+        });
+    }
+    Ok(lamps)
+}
+
+/// Gives each of `mesh`'s vertices the light that falls on it.
+fn light(mesh: &mut Mesh, lamps: &[Lamp]) {
+    let (Some(VertexAttributeValues::Float32x3(positions)), Some(normals)) = (
+        mesh.attribute(Mesh::ATTRIBUTE_POSITION),
+        mesh.attribute(Mesh::ATTRIBUTE_NORMAL),
+    ) else {
+        return;
+    };
+    let VertexAttributeValues::Float32x3(normals) = normals else {
+        return;
+    };
+    let colours: Vec<[f32; 4]> = positions
+        .iter()
+        .zip(normals)
+        .map(|(position, normal)| {
+            let (point, normal) = (Vec3::from(*position), Vec3::from(*normal));
+            let lit: Vec3 = lamps.iter().map(|lamp| lamp.on(point, normal)).sum();
+            let colour = AMBIENT + lit * STRENGTH;
+            [colour.x.min(1.2), colour.y.min(1.2), colour.z.min(1.2), 1.0]
+        })
+        .collect();
+    mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, colours);
+}
+
+/// Lights the hall's meshes as its lamps have them.
+pub(super) fn light_hall<'a>(
+    install: &Path,
+    parts: impl Iterator<Item = &'a mut Mesh>,
+) -> io::Result<()> {
+    let lamps = lamps(&fs::read(install.join(GLOWS))?)?;
+    for mesh in parts {
+        light(mesh, &lamps);
+    }
+    Ok(())
 }
 
 fn flames(bytes: &[u8]) -> io::Result<Vec<Flame>> {
@@ -102,6 +203,20 @@ pub(super) fn spawn(
         unlit: true,
         ..default()
     });
+    // The floor and the water are seen through, and what lies under them is
+    // dark rather than the sky.
+    commands.spawn((
+        Mesh3d(meshes.add(Plane3d::new(Vec3::Y, Vec2::splat(300.0)))),
+        MeshMaterial3d(materials.add(StandardMaterial {
+            base_color: Color::srgb(0.02, 0.03, 0.03),
+            unlit: true,
+            ..default()
+        })),
+        Transform::from_xyz(0.0, UNDERSIDE, 0.0),
+        NotShadowCaster,
+        NotShadowReceiver,
+        ChildOf(hall),
+    ));
     for flame in flames(&fs::read(install.join(GLOWS))?)? {
         commands.spawn((
             Mesh3d(quad.clone()),
