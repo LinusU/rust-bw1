@@ -20,6 +20,7 @@ use bevy::{
 };
 
 use super::{
+    creature::ACTION,
     runner::{Campaign, land_script},
     world::{FIGHT_HEALTH, INTERACTION, ObjectType, World as ScriptWorld, fight},
 };
@@ -1288,7 +1289,13 @@ fn drive_creatures(
         } else if stroke < 0.0 {
             CreatureActivity::Slapped
         } else {
-            CreatureActivity::Stand
+            match object.properties.get(&ACTION).copied().unwrap_or(0.0) as i32 {
+                // `BeFrightenedOnTheSpot` and the casting actions the scripts
+                // use, from the action table in `info.dat`.
+                174 => CreatureActivity::Frightened,
+                96 | 99 | 120 => CreatureActivity::Cast,
+                _ => CreatureActivity::Stand,
+            }
         };
         if *activity != wanted {
             *activity = wanted;

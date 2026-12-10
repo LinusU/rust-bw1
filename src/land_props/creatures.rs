@@ -57,7 +57,9 @@ const FIDGETS: [&str; 5] = [
 ];
 const STRIKES: [&str; 3] = ["Cattack_high", "Cattack_belly", "Cattack_knee"];
 /// Every clip the engine plays.
-const PLAYED: [&str; 17] = [
+const PLAYED: [&str; 19] = [
+    "Cfrightened",
+    "Ccast",
     STAND,
     WALK,
     RUN,
@@ -99,6 +101,9 @@ pub enum CreatureActivity {
     Hit,
     Stroked,
     Slapped,
+    /// Cowering where it stands.
+    Frightened,
+    Cast,
 }
 
 struct CreatureClip {
@@ -308,6 +313,8 @@ fn animate_creatures(
                 CreatureActivity::Hit => Some("Chi"),
                 CreatureActivity::Stroked => Some("Cbelly"),
                 CreatureActivity::Slapped => Some("Chead_slap_r"),
+                CreatureActivity::Frightened => Some("Cfrightened"),
+                CreatureActivity::Cast => Some("Ccast"),
                 CreatureActivity::Stand | CreatureActivity::Move(_) | CreatureActivity::Stance => {
                     None
                 }
@@ -339,7 +346,9 @@ fn animate_creatures(
                 }
                 gait
             }
-            CreatureActivity::Stand => STAND,
+            CreatureActivity::Stand | CreatureActivity::Frightened | CreatureActivity::Cast => {
+                STAND
+            }
             _ => "Cstance",
         });
         let (name, clip) = clips.get(wanted);
