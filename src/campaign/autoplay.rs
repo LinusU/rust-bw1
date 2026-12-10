@@ -26,6 +26,10 @@ pub struct Autoplayer {
     /// straight back up.
     put_down: Vec<(u32, f64)>,
     last_throw: f64,
+    /// Where scripts measured the leashed creature against last tick.
+    goals: Vec<Vec3>,
+    /// When the player last put the leash on or took it off.
+    last_leash: f64,
     /// Where the player has taken each object before.
     tried: std::collections::HashMap<u32, Vec<Vec3>>,
 }
@@ -51,6 +55,12 @@ pub enum Action {
     Hover(Vec3),
     /// Stroke the creature the hand is locked onto.
     Stroke,
+    /// Put the leash on the creature, or take it off.
+    Leash,
+    /// Tie the leash to an object.
+    TieLeash(u32),
+    /// Take the creature by the leash, untying it from anything else.
+    LeashToHand,
 }
 
 impl Autoplayer {
@@ -79,6 +89,14 @@ impl Autoplayer {
         let mut carry: Vec<Vec3> = Vec::new();
         let hand = world.hand.position;
         let mut hover: Option<Vec3> = None;
+        // Places scripts measure the leashed creature against.
+        let mut goals: Vec<(Vec3, Vec3)> = Vec::new();
+        let leashed_creature = world.creature.filter(|id| {
+            world.get(*id).is_some_and(|o| {
+                o.properties.get(&super::creature::LEASHED_TO)
+                    == Some(&super::creature::LEASHED_TO_HAND)
+            })
+        });
         let mut fly: Option<Vec3> = None;
         let mut double_click = false;
         let mut pick_ups: Vec<u32> = Vec::new();
@@ -86,6 +104,8 @@ impl Autoplayer {
         let mut click_candidates: Vec<u32> = Vec::new();
         let mut stroke = false;
         let mut hold_lock = false;
+        // What the hand, holding the leash, tells the creature to fetch.
+        let mut leash_click: Option<u32> = None;
         // Act on what the storyline's tasks wait for, the most recently
         // started first.
         let calls = focus
@@ -115,8 +135,38 @@ impl Autoplayer {
                         {
                             fly = Some(target);
                         }
+                        // Places a script measures the creature against, other
+                        // than the hand and what it holds.
+                        if let Some(creature) = world.creature {
+                            let at = world.position(creature);
+                            let goal = if a.distance(at) < 0.01 {
+                                Some(b)
+                            } else if b.distance(at) < 0.01 {
+                                Some(a)
+                            } else {
+                                None
+                            };
+                            let in_hand = |p: Vec3| {
+                                p.distance(hand) < 0.01
+                                    || world
+                                        .hand
+                                        .held
+                                        .is_some_and(|id| world.position(id).distance(p) < 0.01)
+                            };
+                            if let Some(goal) = goal.filter(|goal| {
+                                *goal != Vec3::ZERO && goal.distance(at) > 8.0 && !in_hand(*goal)
+                            }) && at != Vec3::ZERO
+                            {
+                                goals.push((at, goal));
+                            }
+                        }
                         // Move the hand over what a script measures it against.
-                        if world.hand.held.is_none() && hover.is_none() {
+                        let camera = world.camera.position;
+                        if world.hand.held.is_none()
+                            && hover.is_none()
+                            && a.distance(camera) > 0.01
+                            && b.distance(camera) > 0.01
+                        {
                             if a.distance(hand) < 0.01 && b != Vec3::ZERO && b.distance(hand) > 2.0
                             {
                                 hover = Some(b);
@@ -163,13 +213,47 @@ impl Autoplayer {
                             && let Some(food) = world
                                 .objects
                                 .values()
-                                .filter(|o| o.alive && o.pickupable && o.kind.is_edible())
-                                .filter(|o| o.motion.is_none() || o.kind == ObjectType::Animal)
+                                // Livestock, not people.
+                                .filter(|o| o.alive && o.pickupable && o.kind == ObjectType::Animal)
                                 .map(|o| (o.position.distance(world.position(creature)), o.id))
                                 .filter(|(distance, _)| *distance < 400.0)
                                 .min_by(|a, b| a.0.total_cmp(&b.0))
                         {
                             pick_ups.push(food.1);
+                        }
+                    }
+                    "IS_LEASHED" if Some(args[0].object()) == world.creature => {
+                        let leashed = world.get(args[0].object()).is_some_and(|o| {
+                            o.properties.contains_key(&super::creature::LEASHED_TO)
+                        });
+                        if !leashed && now - self.last_leash > 5.0 {
+                            actions.push(Action::Leash);
+                        }
+                    }
+                    // A script waiting for the leashed creature to hold
+                    // something: click what the hand is over.
+                    "GET_OBJECT_HELD"
+                        if args.len() == 1 && Some(args[0].object()) == leashed_creature =>
+                    {
+                        if let Some(item) = world
+                            .objects
+                            .values()
+                            .filter(|o| o.alive && o.pickupable && Some(o.id) != world.creature)
+                            .map(|o| (o.position.distance(hand), o.id))
+                            .filter(|(distance, _)| *distance < 10.0)
+                            .min_by(|a, b| a.0.total_cmp(&b.0))
+                        {
+                            leash_click = Some(item.1);
+                        }
+                    }
+                    // Tie the leash to what a script wants the creature
+                    // tied to, once the hand is over it.
+                    "IS_LEASHED_TO_OBJECT" if Some(args[0].object()) == leashed_creature => {
+                        let to = args[1].object();
+                        if world.position(to).distance(hand) < 10.0 {
+                            actions.push(Action::TieLeash(to));
+                        } else {
+                            hover = hover.or(Some(world.position(to)));
                         }
                     }
                     // A puzzle object that reports what rests on it.
@@ -193,6 +277,7 @@ impl Autoplayer {
                     "GET_PROPERTY" if args[0].int() == property::IN_HAND => {
                         let id = args[1].object();
                         if world.hand.held.is_none()
+                            && leashed_creature.is_none()
                             && world
                                 .get(id)
                                 .is_some_and(|o| o.pickupable && o.kind != ObjectType::Creature)
@@ -216,7 +301,9 @@ impl Autoplayer {
                     count => count + 1,
                 },
             );
-        if let Some(id) = click.filter(|_| !hold_lock) {
+        let leash_click =
+            leash_click.filter(|id| self.clicks.get(id).is_none_or(|(at, _)| now - at > 1.5));
+        if let Some(id) = leash_click.or(click.filter(|_| !hold_lock)) {
             actions.push(Action::Click(id));
         }
         if stroke {
@@ -283,7 +370,29 @@ impl Autoplayer {
                 actions.push(Action::Impress(town));
             }
         }
+        // Lead the creature to a place that stays put, a short pull ahead,
+        // taking it on the leash first.
+        let goal = goals
+            .iter()
+            .find(|(_, goal)| self.goals.iter().any(|last| last.distance(*goal) < 0.01))
+            .copied();
+        self.goals = goals.iter().map(|(_, goal)| *goal).collect();
+        if goal.is_some()
+            && leashed_creature.is_none()
+            && now - self.last_leash > 20.0
+            && world.hand.held.is_none()
+        {
+            actions.push(Action::LeashToHand);
+        }
+        let lead = goal
+            .filter(|_| leashed_creature.is_some())
+            .map(|(at, goal)| at + (goal - at).clamp_length_max(30.0));
+        // Where a script wants the hand comes first; otherwise the hand
+        // leads the creature, and nothing else may pull it off course.
         if let Some(target) = hover {
+            actions.push(Action::Hover(target));
+        } else if let Some(target) = lead {
+            actions.retain(|action| !matches!(action, Action::PickUp(_) | Action::Impress(_)));
             actions.push(Action::Hover(target));
         }
         match fly {
@@ -359,6 +468,17 @@ impl Autoplayer {
                 Action::Pitch(degrees) => host.world.pitch_camera(*degrees),
                 Action::Zoom(distance) => host.world.zoom_camera(*distance),
                 Action::Stroke => host.world.interact(0.5),
+                Action::LeashToHand => {
+                    host.world.leash_to_hand();
+                    self.last_leash = now;
+                }
+                Action::TieLeash(to) => {
+                    host.world.tie_leash(*to);
+                }
+                Action::Leash => {
+                    host.world.toggle_leash();
+                    self.last_leash = now;
+                }
                 Action::Hover(at) => {
                     let hand = &mut host.world.hand;
                     hand.position += (*at - hand.position).clamp_length_max(25.0);
