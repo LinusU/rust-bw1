@@ -86,6 +86,8 @@ pub enum Action {
     Stroke,
     /// Have the creature land a blow in its fight.
     Punch,
+    /// Hold down keys, by scan code, until the next tick.
+    Keys(Vec<i32>),
     /// Pull up what the hand is locked onto.
     Pull,
     /// Put the leash on the creature, or take it off.
@@ -138,6 +140,7 @@ impl Autoplayer {
         let mut click_candidates: Vec<u32> = Vec::new();
         let mut stroke = false;
         let mut punch = false;
+        let mut keys: Vec<i32> = Vec::new();
         let mut pull: Option<u32> = None;
         let mut pullables: Vec<u32> = Vec::new();
         let mut watched_locks: Vec<u32> = Vec::new();
@@ -342,6 +345,8 @@ impl Autoplayer {
                             hover = hover.or(Some(world.position(to)));
                         }
                     }
+                    // Press a key a script waits for.
+                    "KEY_DOWN" => keys.push(args[0].int()),
                     // Help the creature win a fight a script is watching.
                     "IS_FIGHTING"
                         if world.creature.is_some_and(|id| world.is_fighting(id))
@@ -507,6 +512,9 @@ impl Autoplayer {
         }
         if punch {
             actions.push(Action::Punch);
+        }
+        if !keys.is_empty() {
+            actions.push(Action::Keys(keys));
         }
         if pull.is_some() {
             actions.push(Action::Pull);
@@ -700,6 +708,7 @@ impl Autoplayer {
                 Action::Pitch(degrees) => host.world.pitch_camera(*degrees),
                 Action::Zoom(distance) => host.world.zoom_camera(*distance),
                 Action::Stroke => host.world.interact(0.5),
+                Action::Keys(keys) => host.world.input.keys.clone_from(keys),
                 Action::Pull => host.world.pull(3.0),
                 Action::Punch => {
                     host.world.punch();
