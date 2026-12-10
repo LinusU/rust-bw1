@@ -25,7 +25,7 @@ use super::{
     world::{FIGHT_HEALTH, INTERACTION, ObjectType, World as ScriptWorld, fight},
 };
 use crate::{
-    game_font::{GameFonts, GameText, GameTextPlugin},
+    game_font::{GameFonts, GameText, GameTextPlugin, Voice},
     land_environment::{LandEnvironmentPlugin, LandSurface, SceneClock, Sky, SkyMood},
     land_props::{
         AnimalAnimationPlugin, CreatureActivity, CreatureAnimationPlugin, Crop, Doing,
@@ -432,6 +432,7 @@ fn setup_ui(mut commands: Commands) {
                     height: 22.0,
                     wrap: 600.0,
                     colour: Color::srgb(1.0, 0.86, 0.55),
+                    voice: Voice::Plain,
                 },
             ));
         });
@@ -1393,6 +1394,7 @@ fn draw_captions(
                     height: (size * height).clamp(10.0, 72.0),
                     wrap: width * window_width,
                     colour: Color::srgb(1.0, 0.95, 0.8),
+                    voice: Voice::Plain,
                 },
             ));
         }
@@ -1412,15 +1414,15 @@ const SUBTITLES: usize = 4;
 /// Each subtitle's size and brightness against the newest.
 const SUBTITLE_LOOKS: [(f32, f32); SUBTITLES] = [(1.0, 1.0), (0.82, 0.8), (0.72, 0.7), (0.66, 0.6)];
 /// The newest subtitle's line height, in window heights.
-const SUBTITLE_HEIGHT: f32 = 0.03;
+const SUBTITLE_HEIGHT: f32 = 0.033;
 
 /// The colour the original writes a narrator's words in: the good advisor's
 /// pale gold, the evil one's rose, and white for everyone else.
-fn narrator_colour(narrator: &str) -> [f32; 3] {
+fn narrator_look(narrator: &str) -> ([f32; 3], Voice) {
     match narrator {
-        "GOOD_SPIRIT" => [0.93, 0.93, 0.72],
-        "EVIL_SPIRIT" => [1.0, 0.7, 0.68],
-        _ => [1.0; 3],
+        "GOOD_SPIRIT" => ([0.93, 0.93, 0.72], Voice::GoodSpirit),
+        "EVIL_SPIRIT" => ([1.0, 0.7, 0.68], Voice::EvilSpirit),
+        _ => ([1.0; 3], Voice::Other),
     }
 }
 
@@ -1442,16 +1444,14 @@ fn draw_subtitles(
     {
         let text_of = |id| {
             host.text.get(id).map_or_else(
-                || (format!("<text {id}>"), [1.0; 3]),
-                |entry| (entry.text.clone(), narrator_colour(&entry.narrator)),
+                || (format!("<text {id}>"), ([1.0; 3], Voice::Other)),
+                |entry| (entry.text.clone(), narrator_look(&entry.narrator)),
             )
         };
-        said.push(
-            current
-                .temporary
-                .clone()
-                .map_or_else(|| text_of(current.text), |text| (text, [1.0; 3])),
-        );
+        said.push(current.temporary.clone().map_or_else(
+            || text_of(current.text),
+            |text| (text, ([1.0; 3], Voice::Other)),
+        ));
         let mut earlier = world.dialogue.history.iter().rev().peekable();
         if current.temporary.is_none() {
             earlier.next_if_eq(&&current.text);
@@ -1471,14 +1471,17 @@ fn draw_subtitles(
     let texts: Vec<GameText> = (0..SUBTITLES)
         .map(|age| {
             let (size, light) = SUBTITLE_LOOKS[age];
-            let (text, [r, g, b]) = said
+            let (text, ([r, g, b], voice)) = said
                 .get(age)
-                .map_or((String::new(), [1.0; 3]), |(t, c)| (display_text(t), *c));
+                .map_or((String::new(), ([1.0; 3], Voice::Other)), |(t, look)| {
+                    (display_text(t), *look)
+                });
             GameText {
                 text,
                 height: newest * size,
                 wrap,
                 colour: Color::srgb(r * light, g * light, b * light),
+                voice,
             }
         })
         .collect();
@@ -1493,6 +1496,7 @@ fn draw_subtitles(
         height: newest * 0.8,
         wrap,
         colour: Color::srgb(1.0, 0.85, 0.25),
+        voice: Voice::Plain,
     });
     *shown = texts;
 }
