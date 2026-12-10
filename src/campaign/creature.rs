@@ -21,6 +21,8 @@ pub const LEASHED_TO: i32 = 2001;
 pub const DEV_STAGE: i32 = 2002;
 /// The action a script last told the creature to do.
 pub const ACTION: i32 = 2003;
+/// The creature action that throws one object at another.
+pub const THROW: i32 = 15;
 
 fn vec3(args: &[Value], at: usize) -> Vec3 {
     Vec3::new(args[at].float(), args[at + 1].float(), args[at + 2].float())
@@ -108,8 +110,12 @@ pub fn call(
         "CREATURE_DO_ACTION" => {
             let (creature, action, target, with) =
                 (a[0].object(), a[1].int(), a[2].object(), a[3].object());
+            if action == THROW && target != 0 && with != 0 {
+                // Throw `target` at `with`.
+                world.throw_at(target, world.position(creature) + Vec3::Y * 6.0, with);
+            }
             let at = world.position(target);
-            if target != 0 && target != creature {
+            if action != THROW && target != 0 && target != creature {
                 let speed = world.get(creature).map_or(14.0, |o| o.kind.speed());
                 if let Some(object) = world.get_mut(creature) {
                     object.motion = Some(Motion {
@@ -120,6 +126,7 @@ pub fn call(
                 }
             }
             if with != 0
+                && action != THROW
                 && let Some(object) = world.get_mut(creature)
             {
                 object.properties.insert(CARRIED, with as f32);

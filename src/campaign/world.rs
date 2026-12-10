@@ -415,6 +415,11 @@ pub mod action {
     pub const EAT: i32 = 11;
 }
 
+/// How fast thrown objects fall, in game units per second squared.
+pub const GRAVITY: f32 = 30.0;
+/// Property slot holding what a thrown object was aimed at.
+pub const THROWN_AT: i32 = 2005;
+
 /// Property slot holding how the creature was last stroked (positive) or
 /// slapped (negative).
 pub const INTERACTION: i32 = 2004;
@@ -758,6 +763,24 @@ impl World {
         }
     }
 
+    /// Throws `id` from `from` so that it lands on `target`, knocking it
+    /// over.
+    pub fn throw_at(&mut self, id: u32, from: Vec3, target: u32) {
+        const FLIGHT: f32 = 1.5;
+        let to = self.position(target);
+        let offset = to - from;
+        let velocity = Vec3::new(
+            offset.x / FLIGHT,
+            (offset.y + 0.5 * GRAVITY * FLIGHT * FLIGHT) / FLIGHT,
+            offset.z / FLIGHT,
+        );
+        if let Some(object) = self.get_mut(id) {
+            object.position = from;
+            object.velocity = velocity;
+            object.properties.insert(THROWN_AT, target as f32);
+        }
+    }
+
     /// Puzzle state the game keeps on some objects. The gate stone plinth
     /// lights a bit for each kind of gate stone it has received; scripts may
     /// take the stones away once they are in place.
@@ -937,12 +960,13 @@ impl World {
         };
         let mut flocks: Vec<(u32, Vec3)> = Vec::new();
         let mut landings: Vec<(Vec3, f32)> = Vec::new();
+        let mut knocked: Vec<(u32, Vec3)> = Vec::new();
         for object in self.objects.values_mut() {
             if Some(object.id) == held {
                 continue;
             }
             if object.velocity != Vec3::ZERO {
-                object.velocity.y -= 30.0 * seconds;
+                object.velocity.y -= GRAVITY * seconds;
                 object.position += object.velocity * seconds;
                 let ground = height(object.position.x, object.position.z);
                 if object.position.y <= ground {
@@ -951,6 +975,9 @@ impl World {
                     object.velocity = Vec3::ZERO;
                     object.hit = true;
                     landings.push((object.position, impact * object.scale.max(0.5)));
+                    if let Some(target) = object.properties.remove(&THROWN_AT) {
+                        knocked.push((target as u32, object.position));
+                    }
                 }
                 continue;
             }
@@ -996,6 +1023,16 @@ impl World {
             && let Some(object) = self.objects.get_mut(&id)
         {
             object.position = self.hand.position + Vec3::Y * 4.0;
+        }
+        // Whatever a thrown object was aimed at is knocked off its feet.
+        for (target, at) in knocked {
+            if let Some(object) = self.get_mut(target)
+                && object.position.distance(at) < 10.0
+                && object.velocity == Vec3::ZERO
+            {
+                object.velocity = Vec3::new(0.0, 12.0, 0.0);
+                object.motion = None;
+            }
         }
         for (at, impact) in landings {
             // A thrown object crashing down near people impresses them.
