@@ -128,6 +128,8 @@ struct ModelPart {
 struct Model {
     parts: Vec<ModelPart>,
     rig: Option<villagers::Rig>,
+    /// For a mesh skinned in model space, each joint's inverse bind pose.
+    inverse_binds: Option<Vec<Mat4>>,
     footprint: Option<footprints::FootprintData>,
 }
 
@@ -931,6 +933,10 @@ fn parse_mesh(bytes: &[u8], finished: bool, animated: bool) -> io::Result<Model>
     let directory = section(bytes, word(bytes, 16)?, word(bytes, 12)?, 4)?;
     let mut result = Vec::new();
     let mut rig = None;
+    let mut inverse_binds = None;
+    // Blended vertices need two joints to move one point, so the mesh is
+    // then skinned in model space rather than in each joint's.
+    let blended = animated && has_blends(bytes, directory)?;
     for offset in directory.chunks_exact(4) {
         let submesh = section(bytes, word(offset, 0)?, 1, 20)?;
         let flags = word(submesh, 0)?;
@@ -947,11 +953,18 @@ fn parse_mesh(bytes: &[u8], finished: bool, animated: bool) -> io::Result<Model>
         let (joint_count, bind_pose) = if skinned {
             let submesh_rig = villagers::Rig::from_submesh(bytes, submesh)?;
             let count = submesh_rig.len();
-            if animated {
+            if animated && !blended {
                 if rig.is_none() {
                     rig = Some(submesh_rig);
                 }
                 (count, None)
+            } else if animated {
+                let bind = submesh_rig.bind_matrices(bytes, submesh)?;
+                if rig.is_none() {
+                    inverse_binds = Some(bind.iter().map(|m| m.inverse()).collect());
+                    rig = Some(submesh_rig);
+                }
+                (count, Some(bind))
             } else {
                 (count, Some(submesh_rig.bind_matrices(bytes, submesh)?))
             }
@@ -1032,15 +1045,16 @@ fn parse_mesh(bytes: &[u8], finished: bool, animated: bool) -> io::Result<Model>
             .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
             .with_inserted_indices(Indices::U16(indices));
 
-            if skinned && bind_pose.is_none() {
+            if skinned && (bind_pose.is_none() || blended) {
+                let mut weights = vec![[1.0, 0.0, 0.0, 0.0]; vertex_count];
+                if blended {
+                    blend(bytes, primitive, &mut joints, &mut weights)?;
+                }
                 mesh.insert_attribute(
                     Mesh::ATTRIBUTE_JOINT_INDEX,
                     VertexAttributeValues::Uint16x4(joints),
                 );
-                mesh.insert_attribute(
-                    Mesh::ATTRIBUTE_JOINT_WEIGHT,
-                    vec![[1.0, 0.0, 0.0, 0.0]; vertex_count],
-                );
+                mesh.insert_attribute(Mesh::ATTRIBUTE_JOINT_WEIGHT, weights);
             }
 
             let kind = word(primitive, 0)?;
@@ -1079,8 +1093,47 @@ fn parse_mesh(bytes: &[u8], finished: bool, animated: bool) -> io::Result<Model>
     Ok(Model {
         parts: result,
         rig,
+        inverse_binds,
         footprint,
     })
+}
+
+/// Whether any primitive blends vertices between joints.
+fn has_blends(bytes: &[u8], submeshes: &[u8]) -> io::Result<bool> {
+    for offset in submeshes.chunks_exact(4) {
+        let submesh = section(bytes, word(offset, 0)?, 1, 20)?;
+        let primitives = section(bytes, word(submesh, 8)?, word(submesh, 4)?, 4)?;
+        for offset in primitives.chunks_exact(4) {
+            let primitive = section(bytes, word(offset, 0)?, 1, 48)?;
+            if word(submesh, 0)? & 1 != 0 && word(primitive, 40)? != 0 {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
+}
+
+/// Shares blended vertices between their joint and their partner's. Each
+/// record names a vertex, a second one at the same point written in another
+/// joint's space, and the second joint's weight.
+fn blend(
+    bytes: &[u8],
+    primitive: &[u8],
+    joints: &mut [[u16; 4]],
+    weights: &mut [[f32; 4]],
+) -> io::Result<()> {
+    let count = word(primitive, 40)?;
+    for record in section(bytes, word(primitive, 44)?, count, 8)?.chunks_exact(8) {
+        let vertex = usize::from(u16::from_le_bytes([record[0], record[1]]));
+        let partner = usize::from(u16::from_le_bytes([record[2], record[3]]));
+        let weight = f32::from_le_bytes(record[4..8].try_into().unwrap());
+        if vertex >= joints.len() || partner >= joints.len() || !(0.0..=1.0).contains(&weight) {
+            return Err(invalid("invalid L3D vertex blend"));
+        }
+        joints[vertex][1] = joints[partner][0];
+        weights[vertex] = [1.0 - weight, weight, 0.0, 0.0];
+    }
+    Ok(())
 }
 
 fn read_rgba4444(pixels: &[u8], width: u32, height: u32) -> Image {
