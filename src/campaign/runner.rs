@@ -247,6 +247,20 @@ fn trace_chain(campaign: &Campaign, chain: &[crate::lhvm::vm::TaskId]) {
             .collect();
         eprintln!("   waiting {:?}: {calls:?}", campaign.vm.script_of(*task));
     }
+    if let Ok(ids) = std::env::var("CAMPAIGN_OBJECTS") {
+        for id in ids
+            .split(',')
+            .filter_map(|id| id.trim().parse::<u32>().ok())
+        {
+            match campaign.host.world.get(id) {
+                Some(o) => eprintln!(
+                    "   object {id}: {:?}/{} at {} alive {} name {:?}",
+                    o.kind, o.subtype, o.position, o.alive, o.name
+                ),
+                None => eprintln!("   object {id}: gone"),
+            }
+        }
+    }
     let camera = &campaign.host.world.camera;
     eprintln!(
         "   camera {} focus {} owner {:?}",
