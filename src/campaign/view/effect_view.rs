@@ -560,7 +560,7 @@ pub(super) fn draw_effects(
         .iter()
         .filter_map(|e| Some((Source::World(e.serial), e.from?)))
         .collect();
-    let mut wanted: HashMap<Source, (&str, Vec3, bool, f32)> = world
+    let mut wanted: HashMap<Source, (&str, Vec3, Option<f32>, f32)> = world
         .effects
         .iter()
         .map(|e| {
@@ -569,7 +569,8 @@ pub(super) fn draw_effects(
                 (
                     e.file,
                     e.position,
-                    world.time >= e.until,
+                    // How long ago it closed down.
+                    (world.time >= e.until).then(|| (world.time - e.until) as f32),
                     (world.time - e.started) as f32,
                 ),
             )
@@ -583,7 +584,7 @@ pub(super) fn draw_effects(
                 (
                     "SF_LandscapeVortexLightMap",
                     object.position,
-                    false,
+                    None,
                     CATCH_UP,
                 ),
             );
@@ -594,7 +595,7 @@ pub(super) fn draw_effects(
                 .map_or(object.subtype, |highlight| highlight.kind);
             wanted.insert(
                 Source::Glints(object.id),
-                (glints(kind), object.position, false, CATCH_UP),
+                (glints(kind), object.position, None, CATCH_UP),
             );
         }
     }
@@ -604,7 +605,7 @@ pub(super) fn draw_effects(
     {
         wanted.insert(
             Source::Held(held.id),
-            (file, world.hand.position, false, CATCH_UP),
+            (file, world.hand.position, None, CATCH_UP),
         );
     }
     view.running.retain(|source, _| wanted.contains_key(source));
@@ -625,6 +626,9 @@ pub(super) fn draw_effects(
             // Show it as it would be by now.
             let mut behind = age.clamp(0.0, CATCH_UP);
             while behind > 0.0 {
+                if closing.is_some_and(|closed| behind <= closed) {
+                    effect.close_down();
+                }
                 effect.update(CATCH_UP_STEP.min(behind), &ground);
                 behind -= CATCH_UP_STEP;
             }
@@ -633,7 +637,7 @@ pub(super) fn draw_effects(
         let effect = view.running.get_mut(source).unwrap();
         effect.origin = *position;
         effect.source = sources.get(source).copied();
-        if *closing {
+        if closing.is_some() {
             effect.close_down();
         }
         effect.update(seconds, &ground);
@@ -678,7 +682,7 @@ pub(super) fn draw_effects(
     }
     // A physical shield is a solid dome besides the sparks of its effect.
     for (source, (file, position, closing, _)) in &wanted {
-        if *file == "SF_PhysicalShieldFX" && !closing {
+        if *file == "SF_PhysicalShieldFX" && closing.is_none() {
             let radius = strengths.get(source).copied().unwrap_or(DOME_RADIUS);
             shown_models.push(ShownModel {
                 source: *source,
