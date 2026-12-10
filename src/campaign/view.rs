@@ -12,6 +12,7 @@ use std::{
 use bevy::{
     core_pipeline::tonemapping::Tonemapping,
     input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll},
+    light::NotShadowReceiver,
     mesh::skinning::SkinnedMeshInverseBindposes,
     prelude::*,
     render::view::DebandDither,
@@ -617,18 +618,21 @@ fn player_camera(
 /// The hand over `at`, in game coordinates, reaching in from the camera at
 /// `eye` with its palm to the land. It keeps about the same size on screen.
 fn hand_pose(at: Vec3, eye: Vec3) -> Transform {
-    // The hand mesh is about 400 units across, fingers along +Y and palm
-    // along +Z.
-    const SCREEN_SHARE: f32 = 0.0008;
+    // The loaded mesh has its fingers along +Y, the back of the hand along
+    // +Z and the thumb along +X, and reaches 640 units from fingertip to arm.
+    const SCREEN_SHARE: f32 = 0.0004;
     let at = world_position(at.to_array());
     let ahead = (at - eye).with_y(0.0).normalize_or(Vec3::Z);
-    let palm = Vec3::NEG_Y;
-    let rotation = Quat::from_mat3(&Mat3::from_cols(ahead.cross(palm), ahead, palm));
+    // Fingers raised, so that the viewer sees the back of the hand rather
+    // than looking along it.
+    let fingers = (ahead + Vec3::Y * 0.45).normalize();
+    let across = ahead.cross(Vec3::Y).normalize_or(Vec3::X);
+    let rotation = Quat::from_mat3(&Mat3::from_cols(across, fingers, across.cross(fingers)));
     let scale = eye.distance(at) * SCREEN_SHARE;
-    // Hover the palm a little above the land.
-    Transform::from_translation(at + Vec3::Y * (2.0 + scale * 60.0))
+    // Hover the palm a little above the land. Mirrored, for a right hand.
+    Transform::from_translation(at + Vec3::Y * (2.0 + scale * 240.0))
         .with_rotation(rotation)
-        .with_scale(Vec3::splat(scale))
+        .with_scale(Vec3::new(-scale, scale, scale))
 }
 
 /// Where the temple's hall is drawn: high above any land, out of sight.
@@ -774,8 +778,14 @@ fn player_hand(
     camera: Single<(&Camera, &GlobalTransform)>,
     mut last_click: Local<Option<(f64, Vec2)>>,
     mut last_hand: Local<Option<bevy::math::Vec3>>,
-    mut hand: Single<(&mut Transform, &mut Visibility), With<HandMarker>>,
+    mut hand: Single<(Entity, &mut Transform, &mut Visibility), With<HandMarker>>,
+    mut commands: Commands,
+    children: Query<&Children>,
 ) {
+    // The hand throws a shadow but takes none, its own least of all.
+    for part in children.iter_descendants(hand.0) {
+        commands.entity(part).insert_if_new(NotShadowReceiver);
+    }
     if keys.just_pressed(KeyCode::KeyP) {
         game.paused = !game.paused;
     }
@@ -796,7 +806,7 @@ fn player_hand(
         if keys.just_pressed(KeyCode::Escape) {
             world.inside_temple = None;
         }
-        *hand.1 = Visibility::Hidden;
+        *hand.2 = Visibility::Hidden;
         return;
     }
     let (camera_view, camera_transform) = *camera;
@@ -809,10 +819,10 @@ fn player_hand(
         .and_then(|ray| pick_ground(world, ray));
     if let Some(point) = ground {
         world.hand.position = point;
-        *hand.0 = hand_pose(point, camera_transform.translation());
-        *hand.1 = Visibility::Visible;
+        *hand.1 = hand_pose(point, camera_transform.translation());
+        *hand.2 = Visibility::Visible;
     } else {
-        *hand.1 = Visibility::Hidden;
+        *hand.2 = Visibility::Hidden;
     }
     if keys.just_pressed(KeyCode::KeyL) {
         world.toggle_leash();
