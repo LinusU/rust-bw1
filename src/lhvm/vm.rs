@@ -18,7 +18,7 @@ use super::{
 /// Instructions one task may execute in a tick before the VM forces a yield.
 const TICK_BUDGET: usize = 200_000;
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum Value {
     Int(i32),
     Float(f32),
@@ -132,7 +132,7 @@ pub trait Host {
     -> Vec<Value>;
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Task {
     pub id: TaskId,
     pub script: usize,
@@ -147,7 +147,7 @@ pub struct Task {
     stopped: bool,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
 struct HandlerRun {
     resume: u32,
     index: usize,
@@ -171,6 +171,17 @@ pub struct Vm {
     pub faults: Vec<Fault>,
 }
 
+/// The running state of a [`Vm`], without its program, for saved games.
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub struct VmState {
+    globals: Vec<Value>,
+    tasks: Vec<Task>,
+    next_id: TaskId,
+    time: f64,
+    /// The script each task runs, by name, to tell a different program apart.
+    scripts: Vec<String>,
+}
+
 enum Flow {
     Next,
     Jump(u32),
@@ -190,6 +201,53 @@ impl Vm {
             time: 0.0,
             faults: Vec::new(),
         }
+    }
+
+    /// The state to save, so [`Vm::restore`] can carry on from it.
+    pub fn snapshot(&self) -> VmState {
+        VmState {
+            globals: self.globals.clone(),
+            tasks: self.tasks.clone(),
+            next_id: self.next_id,
+            time: self.time,
+            scripts: self
+                .tasks
+                .iter()
+                .map(|task| self.program.scripts[task.script].name.clone())
+                .collect(),
+        }
+    }
+
+    /// Carries on from `state` with `program`, which has to be the program
+    /// the state was taken from.
+    pub fn restore(program: Arc<Chl>, state: VmState) -> Result<Self, String> {
+        if state.globals.len() != program.globals.len() + 1 {
+            return Err(format!(
+                "the saved game has {} global variables, the scripts {}",
+                state.globals.len().saturating_sub(1),
+                program.globals.len()
+            ));
+        }
+        if state.scripts.len() != state.tasks.len() {
+            return Err("the saved game's tasks do not match their scripts".into());
+        }
+        for (task, name) in state.tasks.iter().zip(&state.scripts) {
+            match program.scripts.get(task.script) {
+                Some(script) if script.name == *name => {}
+                _ => return Err(format!("the scripts have no {name} where it was saved")),
+            }
+            if task.ip as usize >= program.code.len() {
+                return Err(format!("{name} was saved past the end of the scripts"));
+            }
+        }
+        Ok(Self {
+            program,
+            globals: state.globals,
+            tasks: state.tasks,
+            next_id: state.next_id,
+            time: state.time,
+            faults: Vec::new(),
+        })
     }
 
     pub fn program(&self) -> &Arc<Chl> {
