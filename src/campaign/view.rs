@@ -1115,7 +1115,7 @@ fn advance_scripts(mut game: ResMut<Game>, movie: Res<movie_view::MovieView>, ti
 
 /// World units for one unit of a creature mesh: a young creature, at scale
 /// 1, stands about four units tall, measured in the original's choosing scene.
-const CREATURE_SIZE: f32 = 0.06;
+const CREATURE_SIZE: f32 = 0.049;
 /// The camera's field of view over the land, from top to bottom.
 const LENS: f32 = 55.0 * std::f32::consts::PI / 180.0;
 
