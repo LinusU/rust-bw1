@@ -19,6 +19,11 @@ use crate::lhvm::{NATIVES, vm::TaskId};
 /// `TIRED_SPELL` seconds.
 const TIRED_CLICKS: u32 = 30;
 const TIRED_SPELL: f64 = 30.0;
+/// How soon after a click a line of dialogue counts as its answer.
+const ANSWERED: f64 = 10.0;
+/// How long a scroll that only said what it said before is left alone, in
+/// seconds.
+const REPEATED_MEMORY: f64 = 600.0;
 const REACHED: f32 = 40.0;
 /// How long a reached goal yields to others, in seconds.
 const REACHED_MEMORY: f64 = 300.0;
@@ -45,6 +50,12 @@ pub struct Autoplayer {
     /// When the player last clicked each object and how often, to take
     /// turns between the objects scripts wait on.
     clicks: std::collections::HashMap<u32, (f64, u32)>,
+    /// The scroll last clicked and when, until a line of dialogue answers.
+    asked: Option<(u32, f64)>,
+    /// The lines each scroll has opened with.
+    answers: std::collections::HashSet<(u32, i32)>,
+    /// Scrolls that only repeated themselves, and when.
+    repeated: std::collections::HashMap<u32, f64>,
     /// Objects the player put down and when, so it does not pick them
     /// straight back up.
     put_down: Vec<(u32, f64)>,
@@ -143,6 +154,20 @@ impl Autoplayer {
             && now - line.started >= self.reading_delay
         {
             actions.push(Action::ReadLine);
+        }
+        // A scroll that answers as it did before, such as advice on what to
+        // do next, has nothing new to tell for a while.
+        if let Some((scroll, at)) = self.asked {
+            match &world.dialogue.line {
+                Some(line) if line.started >= at => {
+                    if !self.answers.insert((scroll, line.text)) {
+                        self.repeated.insert(scroll, now);
+                    }
+                    self.asked = None;
+                }
+                _ if now - at > ANSWERED => self.asked = None,
+                _ => {}
+            }
         }
         let camera_free = world.camera.owner.is_none();
         let camera = world.camera.position;
@@ -596,6 +621,11 @@ impl Autoplayer {
             .copied()
             .filter(|id| !from_chain || primary_clicks.contains(id))
             .filter(|id| self.clicks.get(id).is_none_or(|(at, _)| now - at > 1.5))
+            .filter(|id| {
+                self.repeated
+                    .get(id)
+                    .is_none_or(|at| now - at > REPEATED_MEMORY)
+            })
             // A side quest that clicking has not moved on by now may want
             // something else: leave the hand free every other while, for
             // what the autoplayer does when idle.
@@ -875,6 +905,13 @@ impl Autoplayer {
                     host.world.click(*id);
                     let count = self.clicks.get(id).map_or(0, |(_, count)| *count);
                     self.clicks.insert(*id, (now, count + 1));
+                    let scroll = host
+                        .world
+                        .get(*id)
+                        .is_some_and(|o| o.kind == ObjectType::Highlight);
+                    if scroll && self.asked.is_none_or(|(asked, _)| asked != *id) {
+                        self.asked = Some((*id, now));
+                    }
                     self.note(
                         &host
                             .world
