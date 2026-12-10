@@ -29,7 +29,7 @@ const LIGHT_MAP_CELL: f32 = 10.0;
 /// adds it into the land's lighting, which its texture then darkens.
 const LIGHT_MAP_STRENGTH: f32 = 0.5;
 /// How far above the land light maps are drawn, to stay out of it.
-const LIGHT_MAP_LIFT: f32 = 0.4;
+const LIGHT_MAP_LIFT: f32 = 1.0;
 /// How much of an effect's past a newly shown effect catches up on.
 const CATCH_UP: f32 = 3.0;
 /// The step it catches up in.
@@ -255,7 +255,8 @@ fn add_quad(
                 })
                 .or_default()
                 .push_grid(
-                    *pitch,
+                    // Finer than the land's cells, to follow its slopes.
+                    (*pitch * 4).min(64),
                     |u, v| {
                         let (x, z) = (corner.x + u * span, corner.z + v * span);
                         world_position([x, ground(x, z) + LIGHT_MAP_LIFT, z])
