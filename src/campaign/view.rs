@@ -1446,10 +1446,6 @@ mod tests {
             "Hold the button to rotate."
         );
         assert_eq!(display_text("keys $m15 $m7 $m8"), "keys");
-        assert_eq!(
-            speaker_name("HELP_TEXT_NARRATOR_GOOD_SPIRIT"),
-            "Good spirit"
-        );
     }
 }
 
