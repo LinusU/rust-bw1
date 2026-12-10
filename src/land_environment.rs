@@ -179,11 +179,20 @@ fn update_lighting(
     mut ambient: ResMut<GlobalAmbientLight>,
     mut clear: ResMut<ClearColor>,
     mut surfaces: ResMut<Assets<LandSurface>>,
+    mut hazes: Query<&mut DistanceFog>,
 ) {
     if !clock.is_changed() {
         return;
     }
     let light = clock.lighting();
+    for mut haze in &mut hazes {
+        haze.color = Color::srgba(
+            0.05 + 0.66 * light.daylight + 0.2 * light.twilight,
+            0.09 + 0.75 * light.daylight,
+            0.18 + 0.75 * light.daylight,
+            HAZE,
+        );
+    }
     let (sun, transform) = &mut *sun;
     sun.illuminance = light.elevation.max(0.0).sqrt() * 8_400.0;
     sun.color = Color::srgb(
@@ -209,6 +218,23 @@ fn update_lighting(
         if waterless {
             material.extension.leave_out_water();
         }
+    }
+}
+
+/// How much of a far thing the haze hides.
+const HAZE: f32 = 0.6;
+/// Where the haze starts and where it is thickest, in game units.
+const HAZE_SPAN: [f32; 2] = [500.0, 6_000.0];
+
+/// The pale air that fades the original's far sea and land, to go on a
+/// camera. The sky stands clear of it.
+pub fn haze() -> DistanceFog {
+    DistanceFog {
+        falloff: FogFalloff::Linear {
+            start: HAZE_SPAN[0],
+            end: HAZE_SPAN[1],
+        },
+        ..default()
     }
 }
 

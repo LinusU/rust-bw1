@@ -316,6 +316,7 @@ fn setup_view(
         }),
         Tonemapping::None,
         DebandDither::Disabled,
+        crate::land_environment::haze(),
         Transform::from_xyz(1500.0, 200.0, -2000.0).looking_at(Vec3::ZERO, Vec3::Y),
     ));
 }
