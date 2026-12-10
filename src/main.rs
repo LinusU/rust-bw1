@@ -9,6 +9,7 @@ mod land_view;
 mod land_villages;
 mod legacy;
 mod legacy_inventory;
+mod lhvm;
 mod terrain;
 
 use std::{
