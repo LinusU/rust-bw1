@@ -34,6 +34,9 @@ const LIGHT_MAP_LIFT: f32 = 1.0;
 const CATCH_UP: f32 = 3.0;
 /// The step it catches up in.
 const CATCH_UP_STEP: f32 = 0.1;
+/// The sheet of soft puffs clouds are made of, and how many make one.
+const PUFFS: &str = ".\\Data\\Textures\\smoke.raw";
+const PUFF_COUNT: u32 = 14;
 /// Sprites per row and column of a sprite sheet.
 const SHEET_CELLS: f32 = 8.0;
 
@@ -263,6 +266,38 @@ fn add_quad(
                     },
                     color,
                 );
+            return;
+        }
+        Look::Mist { pitch, ratio } => {
+            let centre = world_position(draw.position.to_array());
+            let half = Vec3::new(1.0, 1.0 / ratio, 1.0) * (*pitch * draw.size);
+            let quads = batches
+                .entry(BatchKey {
+                    texture: PUFFS.into(),
+                    additive: false,
+                })
+                .or_default();
+            for puff in 0..PUFF_COUNT {
+                // Spread evenly over a flattened ball.
+                let turn = puff as f32 * 2.399963 + draw.id as f32;
+                let level = (puff as f32 + 0.5) / PUFF_COUNT as f32 * 2.0 - 1.0;
+                let round = (1.0 - level * level).sqrt();
+                let place = Vec3::new(turn.cos() * round, level, turn.sin() * round);
+                let at = centre + place * half * 0.7;
+                let right = camera.right() * half.x * 0.5;
+                let up = camera.up() * half.x * 0.35;
+                let cell = Vec2::new((puff % 8) as f32, (puff / 8 % 2) as f32) / SHEET_CELLS;
+                quads.push(
+                    [
+                        at - right - up,
+                        at + right - up,
+                        at + right + up,
+                        at - right + up,
+                    ],
+                    Rect::from_corners(cell, cell + Vec2::splat(1.0 / SHEET_CELLS)),
+                    color,
+                );
+            }
             return;
         }
         Look::Mesh { .. } | Look::Chain { .. } | Look::None => return,

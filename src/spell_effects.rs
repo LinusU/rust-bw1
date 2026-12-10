@@ -209,6 +209,9 @@ impl FloatSource {
 /// What an atom looks like.
 #[derive(Clone, Debug)]
 pub enum Look {
+    /// A cloud of soft puffs, `pitch` atom sizes across and `ratio` times
+    /// as wide as it is high.
+    Mist { pitch: f32, ratio: f32 },
     /// A camera-facing sprite from a sheet of 8 × 8 frames.
     Sprite {
         texture: String,
@@ -311,6 +314,10 @@ fn creator(class: &Class) -> Creator {
                 pitch: class.number("Pitch", 1.0).max(1.0) as u32,
             },
             None => Look::None,
+        },
+        "ParticleMistCreator" => Look::Mist {
+            pitch: class.number("Pitch", 12.0),
+            ratio: class.number("Ratio", 2.0).max(0.1),
         },
         _ => Look::None,
     };
@@ -1892,6 +1899,7 @@ mod install_tests {
                         Look::Mesh { name, .. } => format!("mesh {name}"),
                         Look::LightMap { texture, .. } => format!("light {texture}"),
                         Look::Chain { texture, .. } => format!("chain {texture}"),
+                        Look::Mist { pitch, .. } => format!("mist {pitch}"),
                         Look::None => "none".into(),
                     };
                     format!(
