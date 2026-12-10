@@ -50,6 +50,20 @@ fn main() -> ExitCode {
                 }
             }
         }
+        [flag, path, rest @ ..] if flag == "--campaign-headless" && rest.len() <= 1 => {
+            let seconds = rest
+                .first()
+                .and_then(|s| s.to_str())
+                .and_then(|s| s.parse().ok())
+                .unwrap_or(600.0);
+            match campaign::runner::run_headless(Path::new(path), seconds) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(error) => {
+                    eprintln!("Campaign: {error}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
         [flag, path] if flag == "--view-land1" => {
             view_land(Path::new(path), CampaignLand::FIRST, None)
         }
