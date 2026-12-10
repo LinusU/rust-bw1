@@ -268,6 +268,28 @@ impl Vm {
             .map(|task| self.program.scripts[task.script].name.as_str())
     }
 
+    /// The named script's task and every running task it started, directly
+    /// or through other tasks, in breadth-first order.
+    pub fn descendants(&self, root: &str) -> Vec<TaskId> {
+        let mut found: Vec<TaskId> = self
+            .tasks
+            .iter()
+            .filter(|task| !task.stopped && self.program.scripts[task.script].name == root)
+            .map(|task| task.id)
+            .collect();
+        let mut next = 0;
+        while next < found.len() {
+            let id = found[next];
+            next += 1;
+            for task in &self.tasks {
+                if !task.stopped && task.parent == Some(id) && !found.contains(&task.id) {
+                    found.push(task.id);
+                }
+            }
+        }
+        found
+    }
+
     /// The tasks from the named script down its chain of synchronous calls,
     /// outermost first. The last one is the task the chain is waiting on.
     pub fn wait_chain(&self, root: &str) -> Vec<TaskId> {
