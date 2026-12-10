@@ -34,6 +34,8 @@ const LIGHT_MAP_LIFT: f32 = 1.0;
 const CATCH_UP: f32 = 3.0;
 /// The step it catches up in.
 const CATCH_UP_STEP: f32 = 0.1;
+/// The radius the shield dome's model has at its own size.
+const DOME_RADIUS: f32 = 59.4;
 /// The sheet of soft puffs clouds are made of, and how many make one.
 const PUFFS: &str = ".\\Data\\Textures\\smoke.raw";
 const PUFF_COUNT: u32 = 14;
@@ -652,6 +654,25 @@ pub(super) fn draw_effects(
             } else {
                 add_quad(&draw, camera, &ground, &mut batches);
             }
+        }
+    }
+    // A physical shield is a solid dome besides the sparks of its effect.
+    for (source, (file, position, closing, _)) in &wanted {
+        if *file == "SF_PhysicalShieldFX" && !closing {
+            let radius = strengths.get(source).copied().unwrap_or(DOME_RADIUS);
+            shown_models.push(ShownModel {
+                source: *source,
+                id: u64::MAX,
+                name: "MSH_S_SOLID_SHIELD".into(),
+                position: *position,
+                size: radius / DOME_RADIUS,
+                facing: None,
+                tint: Tint {
+                    alpha: 1.0,
+                    additive: false,
+                    slid: Vec2::ZERO,
+                },
+            });
         }
     }
     place_models(
