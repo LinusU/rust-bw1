@@ -297,7 +297,7 @@ fn creator(class: &Class) -> Creator {
                 texture,
                 // Lightning's files leave the frame's size out.
                 frame: Vec2::new(
-                    class.number("FrameWidth", 16.0),
+                    class.number("FrameWidth", 32.0),
                     class.number("FrameHeight", 64.0),
                 ) / CHAIN_SHEET,
                 tiles: class.number("NumTexturesForWholeChain", 1.0).max(1.0),
