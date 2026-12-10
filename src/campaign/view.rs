@@ -25,7 +25,8 @@ use super::{
 use crate::{
     land_environment::{LandEnvironmentPlugin, LandSurface, SceneClock},
     land_props::{
-        AnimalAnimationPlugin, LandProps, PropOrigin, VillagerAnimationPlugin, VillagerPlayback,
+        AnimalAnimationPlugin, LandProps, Look, ModelAssets, ModelLibrary, PropOrigin,
+        VillagerAnimationPlugin, VillagerPlayback,
     },
     land_view::{spawn_terrain, world_position},
     land_villages::VillagerMotion,
@@ -51,6 +52,8 @@ struct ScriptLink {
     id: u32,
     base: Transform,
     base_angle: f32,
+    /// The object's scale when `base` was taken.
+    base_scale: f32,
 }
 
 /// Rendered entities by script object.
@@ -59,17 +62,6 @@ struct Visuals {
     by_object: HashMap<u32, Entity>,
     /// Whether props have been matched to script objects yet.
     linked: bool,
-}
-
-#[derive(Resource)]
-struct Shapes {
-    villager: (Handle<Mesh>, Handle<StandardMaterial>),
-    creature: (Handle<Mesh>, Handle<StandardMaterial>),
-    highlight: (Handle<Mesh>, Handle<StandardMaterial>),
-    silver: Handle<StandardMaterial>,
-    rock: (Handle<Mesh>, Handle<StandardMaterial>),
-    animal: (Handle<Mesh>, Handle<StandardMaterial>),
-    hand: (Handle<Mesh>, Handle<StandardMaterial>),
 }
 
 #[derive(Component)]
@@ -193,59 +185,42 @@ struct PendingCapture(PathBuf);
 
 fn setup_view(
     mut commands: Commands,
+    game: Res<Game>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut images: ResMut<Assets<Image>>,
+    mut inverse_binds: ResMut<Assets<SkinnedMeshInverseBindposes>>,
     pending: Option<Res<PendingCapture>>,
 ) {
-    let mut material = |color: Color, emissive: LinearRgba| {
-        materials.add(StandardMaterial {
-            base_color: color,
-            emissive,
-            perceptual_roughness: 0.9,
-            ..default()
+    let mut library = match ModelLibrary::read(&game.install) {
+        Ok(library) => Some(library),
+        Err(error) => {
+            eprintln!("Original models unavailable: {error}");
+            None
+        }
+    };
+    let mut assets = ModelAssets {
+        meshes: &mut meshes,
+        materials: &mut materials,
+        images: &mut images,
+        inverse_binds: &mut inverse_binds,
+    };
+    let hand = library
+        .as_mut()
+        .and_then(|library| {
+            library.spawn(Look::Hand, Transform::default(), &mut commands, &mut assets)
         })
-    };
-    let gold = material(Color::srgb(1.0, 0.82, 0.3), LinearRgba::rgb(2.0, 1.5, 0.4));
-    let silver = material(
-        Color::srgb(0.85, 0.88, 0.95),
-        LinearRgba::rgb(1.2, 1.25, 1.4),
-    );
-    let shapes = Shapes {
-        villager: (
-            meshes.add(Capsule3d::new(0.6, 1.6)),
-            material(Color::srgb(0.78, 0.55, 0.38), LinearRgba::BLACK),
-        ),
-        creature: (
-            meshes.add(Capsule3d::new(3.0, 8.0)),
-            material(Color::srgb(0.55, 0.42, 0.3), LinearRgba::BLACK),
-        ),
-        highlight: (meshes.add(Cylinder::new(1.2, 6.0)), gold),
-        silver,
-        rock: (
-            meshes.add(Sphere::new(1.5)),
-            material(Color::srgb(0.5, 0.5, 0.52), LinearRgba::BLACK),
-        ),
-        animal: (
-            meshes.add(Cuboid::new(1.2, 1.2, 2.2)),
-            material(Color::srgb(0.92, 0.9, 0.85), LinearRgba::BLACK),
-        ),
-        hand: (
-            meshes.add(Sphere::new(1.4)),
-            material(
-                Color::srgba(1.0, 0.9, 0.7, 0.7),
-                LinearRgba::rgb(0.6, 0.5, 0.3),
-            ),
-        ),
-    };
-    commands.spawn((
-        Mesh3d(shapes.hand.0.clone()),
-        MeshMaterial3d(shapes.hand.1.clone()),
-        Transform::default(),
-        Visibility::Hidden,
-        HandMarker,
-    ));
-    commands.insert_resource(shapes);
+        .unwrap_or_else(|| {
+            commands
+                .spawn((Transform::default(), Visibility::default()))
+                .id()
+        });
+    commands
+        .entity(hand)
+        .insert((Visibility::Hidden, HandMarker));
+    if let Some(library) = library {
+        commands.insert_resource(library);
+    }
     let target = match pending {
         Some(pending) => {
             let image = images.add(Image::new_target_texture(
@@ -472,11 +447,14 @@ fn link_props(
             .min_by(|a, b| a.0.total_cmp(&b.0));
         if let Some((_, id)) = found {
             taken.insert(id);
-            let base_angle = world.get(id).map_or(0.0, |object| object.angle);
+            let (base_angle, base_scale) = world
+                .get(id)
+                .map_or((0.0, 1.0), |object| (object.angle, object.scale));
             commands.entity(entity).insert(ScriptLink {
                 id,
                 base: *transform,
                 base_angle,
+                base_scale,
             });
             visuals.by_object.insert(id, entity);
         }
@@ -803,14 +781,40 @@ fn advance_scripts(mut game: ResMut<Game>, time: Res<Time>) {
     }
 }
 
+/// The original model a script object is drawn with, if it has a body.
+fn look(object: &super::world::Object) -> Option<Look> {
+    let subtype = usize::try_from(object.subtype).ok();
+    Some(match object.kind {
+        ObjectType::Creature | ObjectType::DumbCreature | ObjectType::FemaleCreature => {
+            Look::Creature(subtype?)
+        }
+        ObjectType::Villager => Look::Villager(subtype?, false),
+        ObjectType::VillagerChild => Look::Villager(subtype?, true),
+        ObjectType::Animal => Look::Animal(subtype?),
+        ObjectType::Rock | ObjectType::MobileStatic => Look::MobileStatic(subtype?),
+        ObjectType::Feature => Look::Feature(subtype?),
+        ObjectType::Abode | ObjectType::Totem | ObjectType::SpellDispenser => Look::Abode(subtype?),
+        ObjectType::Highlight => Look::Scroll(
+            object
+                .highlight
+                .map_or(object.subtype, |highlight| highlight.kind),
+        ),
+        _ => return None,
+    })
+}
+
 /// Moves rendered entities to where the scripts put their objects and draws
 /// objects that scripts created.
-#[allow(clippy::type_complexity)]
+#[allow(clippy::type_complexity, clippy::too_many_arguments)]
 fn sync_objects(
     mut commands: Commands,
     game: Res<Game>,
-    shapes: Res<Shapes>,
+    library: Option<ResMut<ModelLibrary>>,
     mut visuals: ResMut<Visuals>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut images: ResMut<Assets<Image>>,
+    mut inverse_binds: ResMut<Assets<SkinnedMeshInverseBindposes>>,
     mut linked: Query<(
         Entity,
         &ScriptLink,
@@ -834,6 +838,7 @@ fn sync_objects(
         transform.translation = target;
         transform.rotation =
             link.base.rotation * Quat::from_rotation_y(-(object.angle - link.base_angle));
+        transform.scale = link.base.scale * (object.scale / link.base_scale.max(0.001));
         if let Some(motion) = motion {
             let wanted = if moving || object.motion.is_some() {
                 VillagerMotion::Walk
@@ -846,47 +851,42 @@ fn sync_objects(
         }
     }
     // Objects without a rendered body yet.
+    let Some(mut library) = library else {
+        return;
+    };
+    let mut assets = ModelAssets {
+        meshes: &mut meshes,
+        materials: &mut materials,
+        images: &mut images,
+        inverse_binds: &mut inverse_binds,
+    };
     for object in world.objects.values() {
         if !object.alive || visuals.by_object.contains_key(&object.id) {
             continue;
         }
-        let (mesh, material, lift) = match object.kind {
-            ObjectType::Villager | ObjectType::VillagerChild => {
-                (shapes.villager.0.clone(), shapes.villager.1.clone(), 1.4)
-            }
-            ObjectType::Creature | ObjectType::DumbCreature | ObjectType::FemaleCreature => {
-                (shapes.creature.0.clone(), shapes.creature.1.clone(), 7.0)
-            }
-            ObjectType::Highlight => {
-                let material =
-                    if object.subtype == 1 || object.highlight.is_some_and(|h| h.kind == 1) {
-                        shapes.highlight.1.clone()
-                    } else {
-                        shapes.silver.clone()
-                    };
-                (shapes.highlight.0.clone(), material, 3.0)
-            }
-            ObjectType::Rock | ObjectType::MobileStatic | ObjectType::MobileObject => {
-                (shapes.rock.0.clone(), shapes.rock.1.clone(), 1.5)
-            }
-            ObjectType::Animal => (shapes.animal.0.clone(), shapes.animal.1.clone(), 0.6),
-            _ => continue,
+        let Some(look) = look(object) else {
+            continue;
         };
-        let entity = commands
-            .spawn((
-                Mesh3d(mesh),
-                MeshMaterial3d(material),
-                Transform::from_translation(
-                    world_position(object.position.to_array()) + Vec3::Y * lift,
-                ),
-                LandEntity,
-                ScriptLink {
-                    id: object.id,
-                    base: Transform::default(),
-                    base_angle: object.angle,
-                },
-            ))
-            .id();
+        let base = Transform::from_translation(world_position(object.position.to_array()))
+            .with_rotation(Quat::from_rotation_y(-object.angle))
+            .with_scale(Vec3::splat(object.scale));
+        let Some(entity) = library.spawn(look, base, &mut commands, &mut assets) else {
+            // Remember that it has no body, so it is not tried again.
+            visuals.by_object.insert(object.id, Entity::PLACEHOLDER);
+            continue;
+        };
+        commands.entity(entity).insert((
+            LandEntity,
+            ScriptLink {
+                id: object.id,
+                base,
+                base_angle: object.angle,
+                base_scale: object.scale,
+            },
+        ));
+        if matches!(look, Look::Villager(..)) {
+            commands.entity(entity).insert(VillagerMotion::Idle);
+        }
         visuals.by_object.insert(object.id, entity);
     }
 }

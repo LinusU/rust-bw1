@@ -1,9 +1,11 @@
 mod animals;
 mod decor;
+mod script_models;
 mod special_statics;
 mod villagers;
 
 pub(crate) use animals::AnimalAnimationPlugin;
+pub use script_models::{Look, ModelAssets, ModelLibrary};
 pub use villagers::{AnimationMode, VillagerAnimationPlugin, VillagerPlayback};
 
 use std::{collections::BTreeMap, fs, io, path::Path};
