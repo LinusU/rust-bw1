@@ -223,6 +223,10 @@ pub enum Look {
         random_start: bool,
         additive: bool,
         stretch: f32,
+        /// Drawn up from its position rather than around it.
+        on_base: bool,
+        /// Kept upright, however the camera tilts.
+        upright: bool,
     },
     /// A model, named in `Data/AllMeshes.h` or by file.
     Mesh {
@@ -274,6 +278,8 @@ fn creator(class: &Class) -> Creator {
                 random_start: class.flag("RandomiseInitFrame"),
                 additive: class.flag("UseAdditiveAlpha"),
                 stretch: class.number("StretchVertically", 1.0),
+                on_base: class.flag("CentreAtBase"),
+                upright: class.flag("SetVertical"),
             },
             None => Look::None,
         },

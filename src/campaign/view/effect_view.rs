@@ -220,6 +220,8 @@ fn add_quad(
             per_row,
             additive,
             stretch,
+            on_base,
+            upright,
             ..
         } => {
             let cell = first + draw.frame.min(frames.saturating_sub(1));
@@ -233,7 +235,13 @@ fn add_quad(
             );
             let centre = world_position(draw.position.to_array());
             let right = camera.right() * draw.size * 0.5;
-            let up = camera.up() * draw.size * 0.5 * stretch;
+            let vertical = if *upright {
+                Vec3::Y
+            } else {
+                camera.up().as_vec3()
+            };
+            let up = vertical * draw.size * 0.5 * stretch;
+            let centre = if *on_base { centre + up } else { centre };
             (
                 BatchKey {
                     texture: texture.clone(),
