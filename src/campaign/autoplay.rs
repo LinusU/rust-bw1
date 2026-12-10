@@ -50,9 +50,10 @@ pub struct Autoplayer {
     /// When the player last clicked each object and how often, to take
     /// turns between the objects scripts wait on.
     clicks: std::collections::HashMap<u32, (f64, u32)>,
-    /// The scroll last clicked and when, until a line of dialogue answers.
-    asked: Option<(u32, f64)>,
-    /// The lines each scroll has opened with.
+    /// The scroll last clicked, when, and the last line heard since, while
+    /// lines may still be its answer.
+    asked: Option<(u32, f64, Option<i32>)>,
+    /// The lines heard after clicking each scroll.
     answers: std::collections::HashSet<(u32, i32)>,
     /// Scrolls that only repeated themselves, and when.
     repeated: std::collections::HashMap<u32, f64>,
@@ -157,16 +158,17 @@ impl Autoplayer {
         }
         // A scroll that answers as it did before, such as advice on what to
         // do next, has nothing new to tell for a while.
-        if let Some((scroll, at)) = self.asked {
-            match &world.dialogue.line {
-                Some(line) if line.started >= at => {
-                    if !self.answers.insert((scroll, line.text)) {
-                        self.repeated.insert(scroll, now);
-                    }
-                    self.asked = None;
+        // Others may speak first, so every line heard soon after counts.
+        if let Some((scroll, at, heard)) = self.asked {
+            let line = world.dialogue.line.as_ref();
+            if let Some(line) = line.filter(|line| line.started >= at && Some(line.text) != heard) {
+                if !self.answers.insert((scroll, line.text)) {
+                    self.repeated.insert(scroll, now);
                 }
-                _ if now - at > ANSWERED => self.asked = None,
-                _ => {}
+                self.asked = Some((scroll, at, Some(line.text)));
+            }
+            if now - at > ANSWERED {
+                self.asked = None;
             }
         }
         let camera_free = world.camera.owner.is_none();
@@ -909,8 +911,8 @@ impl Autoplayer {
                         .world
                         .get(*id)
                         .is_some_and(|o| o.kind == ObjectType::Highlight);
-                    if scroll && self.asked.is_none_or(|(asked, _)| asked != *id) {
-                        self.asked = Some((*id, now));
+                    if scroll && self.asked.is_none_or(|(asked, ..)| asked != *id) {
+                        self.asked = Some((*id, now, None));
                     }
                     self.note(
                         &host
