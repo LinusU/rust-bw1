@@ -425,6 +425,8 @@ pub const FETCHING: i32 = 2006;
 pub const FETCH_REACH: f32 = 8.0;
 /// Beyond this the leash goes slack and the creature stays put.
 pub const LEASH_REACH: f32 = 120.0;
+/// How close a creature on the leash walks up to the hand.
+const LEASH_STOP: f32 = LEASH_SLACK * 0.5;
 /// Property scripts read as a fighter's remaining strength, from 0 to 1.
 pub const FIGHT_HEALTH: i32 = 33;
 /// Strength a fighter loses each second of a fight.
@@ -1268,10 +1270,12 @@ impl World {
             && !object.properties.contains_key(&PULLING)
             && object.position.distance(hand) > LEASH_SLACK
             && object.position.distance(hand) < LEASH_REACH
+            // A walk a script ordered comes before the leash.
+            && object.motion.as_ref().is_none_or(|m| m.radius == LEASH_STOP)
         {
             object.motion = Some(Motion {
                 target: hand,
-                radius: LEASH_SLACK * 0.5,
+                radius: LEASH_STOP,
                 speed: object.kind.speed(),
             });
         }
