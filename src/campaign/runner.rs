@@ -175,6 +175,16 @@ impl Campaign {
         Ok(())
     }
 
+    /// Runs one tick and lets the stand-in player act on it.
+    pub fn autoplay_step(&mut self, player: &mut super::autoplay::Autoplayer) -> io::Result<()> {
+        self.step()?;
+        // The player acts on what the main storyline is waiting for.
+        let chain = self.vm.wait_chain("LandControlAll");
+        let actions = player.decide(&self.host, &chain);
+        player.act(&mut self.host, &actions);
+        Ok(())
+    }
+
     /// Whether the campaign's top-level script has finished.
     pub fn finished(&self) -> bool {
         !self.vm.is_running("LandControlAll")
@@ -191,11 +201,7 @@ pub fn run_headless(install: &Path, seconds: f64) -> io::Result<()> {
     let mut player = super::autoplay::Autoplayer::new();
     let mut next_report = 0.0;
     while campaign.vm.time() < seconds && !campaign.finished() {
-        campaign.step()?;
-        // The player acts on what the main storyline is waiting for.
-        let chain = campaign.vm.wait_chain("LandControlAll");
-        let actions = player.decide(&campaign.host, &chain);
-        player.act(&mut campaign.host, &actions);
+        campaign.autoplay_step(&mut player)?;
         for action in player.actions.drain(..) {
             eprintln!("[{:7.1}] player: {action}", campaign.vm.time());
         }
@@ -203,7 +209,7 @@ pub fn run_headless(install: &Path, seconds: f64) -> io::Result<()> {
             next_report += 60.0;
             report(&campaign);
             if trace {
-                trace_chain(&campaign, &chain);
+                trace_chain(&campaign, &campaign.vm.wait_chain("LandControlAll"));
             }
         }
     }
