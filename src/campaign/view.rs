@@ -1076,7 +1076,17 @@ fn sync_objects(
             continue;
         };
         *visibility = Visibility::Inherited;
-        let target = world_position(object.position.to_array());
+        let mut target = world_position(object.position.to_array());
+        // Scripts place the living by their height above the land at times.
+        if matches!(
+            object.kind,
+            ObjectType::Villager | ObjectType::Creature | ObjectType::Animal
+        ) {
+            let ground = world.height(object.position.x, object.position.z);
+            if target.y < ground {
+                target.y = ground + target.y.max(0.0);
+            }
+        }
         let moving = transform.translation.distance(target) > 0.01;
         transform.translation = target;
         transform.rotation =
@@ -1189,9 +1199,19 @@ fn sync_camera(game: Res<Game>, mut view: Single<&mut Transform, With<Camera3d>>
     if game.campaign.world().inside_temple.is_some() {
         return;
     }
-    let camera = &game.campaign.world().camera;
-    let position = world_position(camera.position.to_array());
-    let focus = world_position(camera.focus.to_array());
+    let world = game.campaign.world();
+    let camera = &world.camera;
+    // A camera under the land was placed by its height above it: raise it,
+    // and what it looks at by as much.
+    let ground = world.height(camera.position.x, camera.position.z);
+    let lift = Vec3::Y
+        * if camera.position.y < ground {
+            ground
+        } else {
+            0.0
+        };
+    let position = world_position(camera.position.to_array()) + lift;
+    let focus = world_position(camera.focus.to_array()) + lift;
     if position.distance(focus) > 0.01 {
         **view = Transform::from_translation(position).looking_at(focus, Vec3::Y);
     }
