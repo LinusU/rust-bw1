@@ -101,6 +101,34 @@ pub fn read_land(install: &Path, request: &str) -> io::Result<LoadedLand> {
     })
 }
 
+/// Loads the land `request` names into `world`, replacing the land it
+/// holds, and returns the land's name.
+pub fn enter_land(install: &Path, world: &mut World, request: &str) -> io::Result<String> {
+    let land = read_land(install, request)?;
+    let spawns = map::spawns(&land.commands, &land.landscape);
+    world.land_number = land
+        .commands
+        .iter()
+        .find(|c| c.name == "SET_LAND_NUMBER")
+        .and_then(|c| c.args.first())
+        .and_then(|n| n.trim().parse().ok())
+        .unwrap_or(world.land_number);
+    if let Some(start) = land
+        .commands
+        .iter()
+        .find(|c| c.name == "START_CAMERA_POS")
+        .and_then(|c| c.args.first())
+        .and_then(|p| map::parse_point(p))
+    {
+        let ground = land.landscape.height_at(start.x, start.y).unwrap_or(0.0);
+        world.camera.focus = bevy::math::Vec3::new(start.x, ground, start.y);
+        world.camera.position = world.camera.focus + bevy::math::Vec3::new(-60.0, 120.0, -60.0);
+    }
+    world.load_land(&land.name, land.landscape, spawns);
+    world.say(format!("entered {}", land.name));
+    Ok(land.name)
+}
+
 impl Campaign {
     pub fn new(install: &Path) -> io::Result<Self> {
         Self::starting_at(install, 1)
@@ -113,7 +141,7 @@ impl Campaign {
         let mut campaign = Self {
             install: install.to_owned(),
             vm: Vm::new(chl),
-            host: CampaignHost::new(World::new(), text),
+            host: CampaignHost::new(World::new(), text).with_install(install),
             accumulator: 0.0,
             land_changes: Vec::new(),
         };
@@ -140,30 +168,8 @@ impl Campaign {
     }
 
     pub fn enter_land(&mut self, request: &str) -> io::Result<()> {
-        let land = read_land(&self.install, request)?;
-        let spawns = map::spawns(&land.commands, &land.landscape);
-        let world = &mut self.host.world;
-        world.land_number = land
-            .commands
-            .iter()
-            .find(|c| c.name == "SET_LAND_NUMBER")
-            .and_then(|c| c.args.first())
-            .and_then(|n| n.trim().parse().ok())
-            .unwrap_or(world.land_number);
-        if let Some(start) = land
-            .commands
-            .iter()
-            .find(|c| c.name == "START_CAMERA_POS")
-            .and_then(|c| c.args.first())
-            .and_then(|p| map::parse_point(p))
-        {
-            let ground = land.landscape.height_at(start.x, start.y).unwrap_or(0.0);
-            world.camera.focus = bevy::math::Vec3::new(start.x, ground, start.y);
-            world.camera.position = world.camera.focus + bevy::math::Vec3::new(-60.0, 120.0, -60.0);
-        }
-        world.load_land(&land.name, land.landscape, spawns);
-        world.say(format!("entered {}", land.name));
-        self.land_changes.push(land.name);
+        let name = enter_land(&self.install, &mut self.host.world, request)?;
+        self.land_changes.push(name);
         Ok(())
     }
 
@@ -186,6 +192,7 @@ impl Campaign {
         self.host.release_dead(|task| vm.is_alive(task));
         self.host.world.input.clicked = None;
         self.host.world.input.skip_line = false;
+        self.land_changes.append(&mut self.host.entered);
         if let Some(request) = self.host.world.pending_land.take() {
             self.enter_land(&request)?;
         }

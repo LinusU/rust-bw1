@@ -52,6 +52,10 @@ pub struct CampaignHost {
     /// the autoplayer.
     pub polls: BTreeMap<TaskId, Vec<(usize, Vec<Value>)>>,
     pub record_polls: bool,
+    /// The installation lands are loaded from, when scripts change land.
+    pub install: Option<std::path::PathBuf>,
+    /// Lands entered while scripts ran.
+    pub entered: Vec<String>,
     rng: u64,
 }
 
@@ -76,12 +80,21 @@ fn float(value: f32) -> Vec<Value> {
 }
 
 impl CampaignHost {
+    /// Lets `LOAD_MAP` load lands from `install` at once, so the scripts
+    /// that follow it see the new land.
+    pub fn with_install(mut self, install: &std::path::Path) -> Self {
+        self.install = Some(install.to_owned());
+        self
+    }
+
     pub fn new(world: World, text: TextTable) -> Self {
         Self {
             world,
             text,
             unimplemented: BTreeMap::new(),
             polls: BTreeMap::new(),
+            install: None,
+            entered: Vec::new(),
             record_polls: false,
             rng: 0x2545_f491_4f6c_dd1d,
         }
@@ -1255,7 +1268,15 @@ impl CampaignHost {
             "LOAD_MAP" => {
                 let path = context.string(a[0]);
                 self.world.say(format!("load map {path}"));
-                self.world.pending_land = Some(path);
+                match self.install.clone() {
+                    Some(install) => {
+                        match super::runner::enter_land(&install, &mut self.world, &path) {
+                            Ok(name) => self.entered.push(name),
+                            Err(error) => self.world.say(format!("load map {path}: {error}")),
+                        }
+                    }
+                    None => self.world.pending_land = Some(path),
+                }
                 vec![]
             }
             "STOP_ALL_SCRIPTS_IN_FILES_EXCLUDING" | "STOP_SCRIPTS_IN_FILES_EXCLUDING" => {
