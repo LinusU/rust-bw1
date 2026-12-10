@@ -10,7 +10,7 @@ use bevy::math::Vec3;
 
 use super::{
     host::{CampaignHost, property},
-    world::{ObjectType, event},
+    world::{ObjectType, PLAYER, event},
 };
 use crate::lhvm::{NATIVES, vm::TaskId};
 
@@ -23,6 +23,7 @@ pub struct Autoplayer {
     /// Objects the player put down and when, so it does not pick them
     /// straight back up.
     put_down: Vec<(u32, f64)>,
+    last_throw: f64,
 }
 
 /// What the player decided to do this tick.
@@ -40,6 +41,8 @@ pub enum Action {
     DoubleClick(Vec3),
     EnterTemple,
     LeaveTemple,
+    /// Throw something into a town to impress it.
+    Impress(u32),
 }
 
 impl Autoplayer {
@@ -149,6 +152,29 @@ impl Autoplayer {
         if let Some(target) = carry {
             actions.push(Action::Drop(target));
         }
+        if actions.is_empty() && fly.is_none() && carry.is_none() && now - self.last_throw > 1.5 {
+            // With nothing else to do, win over towns the scripts watch.
+            let watched = host
+                .polls
+                .values()
+                .flatten()
+                .filter(|(index, args)| {
+                    NATIVES[*index].name == "GET_PROPERTY" && args[0].int() == property::PLAYER
+                })
+                .map(|(_, args)| args[1].object())
+                .filter(|id| {
+                    world.get(*id).is_some_and(|town| {
+                        town.kind == ObjectType::Town && town.player != PLAYER as i32
+                    })
+                })
+                .min_by(|a, b| {
+                    let distance = |id: &u32| world.position(*id).distance(world.camera.focus);
+                    distance(a).total_cmp(&distance(b))
+                });
+            if let Some(town) = watched {
+                actions.push(Action::Impress(town));
+            }
+        }
         match fly {
             Some(target) if double_click => actions.push(Action::DoubleClick(target)),
             Some(target) => actions.push(Action::FlyTo(target)),
@@ -214,6 +240,31 @@ impl Autoplayer {
                 Action::Rotate(degrees) => host.world.rotate_camera(*degrees),
                 Action::Pitch(degrees) => host.world.pitch_camera(*degrees),
                 Action::Zoom(distance) => host.world.zoom_camera(*distance),
+                Action::Impress(town) => {
+                    self.last_throw = now;
+                    let at = host.world.position(*town);
+                    let rock = host
+                        .world
+                        .objects
+                        .values()
+                        .filter(|o| {
+                            o.alive
+                                && o.pickupable
+                                && !o.scripted
+                                && matches!(o.kind, ObjectType::Rock | ObjectType::Tree)
+                        })
+                        .map(|o| (o.position.distance(at), o.id))
+                        .filter(|(distance, _)| *distance < 400.0)
+                        .min_by(|a, b| a.0.total_cmp(&b.0))
+                        .map(|(_, id)| id);
+                    if let Some(rock) = rock
+                        && host.world.pick_up(rock)
+                    {
+                        host.world.hand.position = at + Vec3::Y * 40.0;
+                        host.world.throw_held(Vec3::new(0.0, -10.0, 0.0));
+                        self.note(&Some(format!("throw {rock} into town {town}")));
+                    }
+                }
                 Action::EnterTemple => {
                     host.world.inside_temple = Some(now);
                     self.note(&Some("enter the temple".into()));
