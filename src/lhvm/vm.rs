@@ -242,6 +242,34 @@ impl Vm {
             .map(|task| self.program.scripts[task.script].name.as_str())
     }
 
+    /// The tasks from the named script down its chain of synchronous calls,
+    /// outermost first. The last one is the task the chain is waiting on.
+    pub fn wait_chain(&self, root: &str) -> Vec<TaskId> {
+        let mut chain = Vec::new();
+        let mut current = self
+            .tasks
+            .iter()
+            .find(|task| !task.stopped && self.program.scripts[task.script].name == root);
+        while let Some(task) = current {
+            chain.push(task.id);
+            current = task
+                .waiting_for
+                .and_then(|child| self.tasks.iter().find(|t| t.id == child && !t.stopped));
+        }
+        chain
+    }
+
+    pub fn script_of(&self, id: TaskId) -> Option<&str> {
+        self.tasks
+            .iter()
+            .find(|task| task.id == id)
+            .map(|task| self.program.scripts[task.script].name.as_str())
+    }
+
+    pub fn is_alive(&self, id: TaskId) -> bool {
+        self.tasks.iter().any(|task| task.id == id && !task.stopped)
+    }
+
     pub fn task_count(&self) -> usize {
         self.tasks.iter().filter(|task| !task.stopped).count()
     }
