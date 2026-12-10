@@ -41,6 +41,8 @@ pub struct Autoplayer {
     watched: std::collections::HashMap<u32, f64>,
     /// Where scripts measured the leashed creature against last tick.
     goals: Vec<Vec3>,
+    /// When the creature last landed a blow.
+    last_punch: f64,
     /// When the player last put the leash on or took it off.
     last_leash: f64,
     /// Where the player has taken each object before.
@@ -68,6 +70,8 @@ pub enum Action {
     Hover(Vec3),
     /// Stroke the creature the hand is locked onto.
     Stroke,
+    /// Have the creature land a blow in its fight.
+    Punch,
     /// Put the leash on the creature, or take it off.
     Leash,
     /// Tie the leash to an object.
@@ -116,6 +120,7 @@ impl Autoplayer {
         let mut receptacle: Option<Vec3> = None;
         let mut click_candidates: Vec<u32> = Vec::new();
         let mut stroke = false;
+        let mut punch = false;
         let mut rung: Vec<u32> = Vec::new();
         let mut hold_lock = false;
         // What the hand, holding the leash, tells the creature to fetch.
@@ -279,6 +284,13 @@ impl Autoplayer {
                             hover = hover.or(Some(world.position(to)));
                         }
                     }
+                    // Help the creature win a fight a script is watching.
+                    "IS_FIGHTING"
+                        if world.creature.is_some_and(|id| world.is_fighting(id))
+                            && now - self.last_punch > 0.4 =>
+                    {
+                        punch = true;
+                    }
                     // A puzzle object that reports what rests on it.
                     "OBJECT_INFO_BITS" if held.is_some() => {
                         let at = world.position(args[0].object());
@@ -353,6 +365,9 @@ impl Autoplayer {
         }
         if stroke {
             actions.push(Action::Stroke);
+        }
+        if punch {
+            actions.push(Action::Punch);
         }
         // Pick up one thing, preferring what has been tried least: a script
         // may watch several objects when only one of them is wanted.
@@ -521,6 +536,10 @@ impl Autoplayer {
                 Action::Pitch(degrees) => host.world.pitch_camera(*degrees),
                 Action::Zoom(distance) => host.world.zoom_camera(*distance),
                 Action::Stroke => host.world.interact(0.5),
+                Action::Punch => {
+                    host.world.punch();
+                    self.last_punch = now;
+                }
                 Action::LeashToHand => {
                     host.world.leash_to_hand();
                     self.last_leash = now;
