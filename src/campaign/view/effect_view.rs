@@ -374,14 +374,22 @@ pub(super) fn tint_models(
     mut commands: Commands,
     tinted: Query<(Entity, &Tint)>,
     children: Query<&Children>,
-    mut parts: Query<(&mut MeshMaterial3d<StandardMaterial>, Option<&OwnMaterial>)>,
+    mut parts: Query<(
+        &mut MeshMaterial3d<StandardMaterial>,
+        Option<&OwnMaterial>,
+        Has<bevy::light::NotShadowCaster>,
+    )>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
     for (root, tint) in &tinted {
         for part in std::iter::once(root).chain(children.iter_descendants(root)) {
-            let Ok((mut handle, own)) = parts.get_mut(part) else {
+            let Ok((mut handle, own, shadowless)) = parts.get_mut(part) else {
                 continue;
             };
+            // An effect's models are light and vapour: they throw no shadow.
+            if !shadowless {
+                commands.entity(part).insert(bevy::light::NotShadowCaster);
+            }
             let base = match own {
                 Some(own) => own.alpha,
                 None if tint.changes_nothing() => continue,
@@ -397,10 +405,7 @@ pub(super) fn tint_models(
                     };
                     copy.unlit = true;
                     handle.0 = materials.add(copy);
-                    // What lets light through throws no shadow.
-                    commands
-                        .entity(part)
-                        .insert((OwnMaterial { alpha }, bevy::light::NotShadowCaster));
+                    commands.entity(part).insert(OwnMaterial { alpha });
                     alpha
                 }
             };
