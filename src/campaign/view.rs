@@ -34,6 +34,7 @@ use crate::{
     land_villages::VillagerMotion,
 };
 
+mod advisor_view;
 mod effect_view;
 mod movie_view;
 
@@ -226,6 +227,7 @@ pub fn run(
                 sync_objects,
                 drive_creatures,
                 sync_camera,
+                advisor_view::show_advisors,
                 temple_view,
                 effect_view::draw_effects,
                 effect_view::tint_models,

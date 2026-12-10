@@ -76,6 +76,8 @@ pub enum Look {
     Vortex,
     /// A mesh named in `Data/AllMeshes.h`.
     Named(&'static str),
+    /// The good advisor spirit, or else the evil one.
+    Advisor(bool),
     /// A standalone L3D file, by its path under `Data`.
     File(&'static str),
 }
@@ -299,6 +301,22 @@ impl ModelLibrary {
                     _ => "Spells/Meshes/Vortex.L3D",
                 })?;
                 return Ok(self.upload(model, &skins, assets, usize::MAX, None));
+            }
+            Look::Advisor(good) => {
+                let file = if good { "markgood.hd" } else { "markevil.hd" };
+                let bytes = fs::read(self.install.join("Data/HelpSprite").join(file))?;
+                // The mesh lies within a file of its animations.
+                let start = bytes
+                    .windows(4)
+                    .position(|tag| tag == b"L3D0")
+                    .ok_or_else(|| invalid("advisor without a mesh"))?;
+                let bytes = &bytes[start..];
+                let mut model = parse_mesh(bytes, false, false)?;
+                // Their own light, whatever the time of day.
+                for part in &mut model.parts {
+                    part.material.unlit = true;
+                }
+                return Ok(self.upload(model, &embedded_skins(bytes)?, assets, usize::MAX, None));
             }
             Look::File(path) => {
                 let (model, skins) = standalone(path)?;
