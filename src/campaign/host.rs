@@ -503,11 +503,14 @@ impl CampaignHost {
                 if world.dialogue.owner == Some(task) || world.dialogue.owner.is_none() {
                     world.dialogue.owner = None;
                     world.dialogue.line = None;
+                    // The next conversation starts on a clean screen.
+                    world.dialogue.history.clear();
                 }
                 vec![]
             }
             "GAME_CLOSE_DIALOGUE" | "GAME_CLEAR_DIALOGUE" => {
                 world.dialogue.line = None;
+                world.dialogue.history.clear();
                 vec![]
             }
             "RUN_TEXT" | "RUN_TEXT_WITH_NUMBER" => {
