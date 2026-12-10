@@ -490,12 +490,17 @@ impl CampaignHost {
             }
             "RUN_TEXT" | "RUN_TEXT_WITH_NUMBER" => {
                 let id = a[1].int();
+                let entry = self.text.get(id);
+                // Help asked of an object that has none says nothing.
                 world.dialogue.line = Some(Line {
                     text: id,
                     started: now,
-                    read: false,
+                    read: entry.is_none(),
                     temporary: None,
                 });
+                if entry.is_none() {
+                    return Some(vec![]);
+                }
                 world.dialogue.history.push(id);
                 let entry = self.text.get(id);
                 let (speaker, text) = entry.map_or(("?".into(), format!("<text {id}>")), |e| {
@@ -661,6 +666,20 @@ impl CampaignHost {
                     .and_then(|o| o.timer)
                     .map_or(0.0, |(start, _)| (now - start) as f32);
                 float(since)
+            }
+            // (object): the help text the spirits read about an object,
+            // or the first and last of a run of them. Only dispensers'
+            // are known; for anything else there is none.
+            "GET_HELP" | "GET_FIRST_HELP" | "GET_LAST_HELP" => {
+                let dispenser = world
+                    .get(a[0].object())
+                    .is_some_and(|o| o.kind == ObjectType::SpellDispenser);
+                let help = match name {
+                    "GET_FIRST_HELP" | "GET_HELP" if dispenser => "HELP_TEXT_SPELL_DISPENSER_04",
+                    "GET_LAST_HELP" if dispenser => "HELP_TEXT_SPELL_DISPENSER_06",
+                    _ => "",
+                };
+                float(self.text.find(help).unwrap_or(-1) as f32)
             }
             "CREATE_REWARD" | "CREATE_REWARD_IN_TOWN" => {
                 let at = vec3(a, if name == "CREATE_REWARD" { 1 } else { 2 });

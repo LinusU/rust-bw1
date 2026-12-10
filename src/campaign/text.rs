@@ -66,6 +66,12 @@ impl TextTable {
         self.entries.get(usize::try_from(id).ok()?)
     }
 
+    /// The position of the entry with this name.
+    pub fn find(&self, name: &str) -> Option<i32> {
+        let at = self.entries.iter().position(|entry| entry.name == name)?;
+        i32::try_from(at).ok()
+    }
+
     pub fn len(&self) -> usize {
         self.entries.len()
     }
