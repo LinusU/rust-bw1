@@ -20,6 +20,9 @@ pub struct Autoplayer {
     pub reading_delay: f64,
     pub actions: Vec<String>,
     last_click: Option<(u32, f64)>,
+    /// Objects the player put down and when, so it does not pick them
+    /// straight back up.
+    put_down: Vec<(u32, f64)>,
 }
 
 /// What the player decided to do this tick.
@@ -30,7 +33,7 @@ pub enum Action {
     Click(u32),
     PickUp(u32),
     Drop(Vec3),
-    Throw(u32, Vec3),
+    Throw(Vec3),
     Rotate(f32),
     Pitch(f32),
     Zoom(f32),
@@ -60,6 +63,8 @@ impl Autoplayer {
         }
         let camera_free = world.camera.owner.is_none();
         let camera = world.camera.position;
+        let held = world.hand.held.map(|id| world.position(id));
+        let mut carry: Option<Vec3> = None;
         let mut fly: Option<Vec3> = None;
         let mut double_click = false;
         let calls = focus
@@ -70,10 +75,12 @@ impl Autoplayer {
             for (index, args) in calls {
                 let name = NATIVES[*index].name;
                 match name {
-                    "GET_DISTANCE" if camera_free => {
+                    "GET_DISTANCE" => {
                         let a = Vec3::new(args[0].float(), args[1].float(), args[2].float());
                         let b = Vec3::new(args[3].float(), args[4].float(), args[5].float());
-                        let other = if a.distance(camera) < 0.01 {
+                        let other = if !camera_free {
+                            None
+                        } else if a.distance(camera) < 0.01 {
                             Some(b)
                         } else if b.distance(camera) < 0.01 {
                             Some(a)
@@ -85,6 +92,16 @@ impl Autoplayer {
                             && fly.is_none()
                         {
                             fly = Some(target);
+                        }
+                        // Carry what the hand holds to where a script wants it.
+                        if let Some(held) = held
+                            && carry.is_none()
+                        {
+                            if a.distance(held) < 0.01 && b != Vec3::ZERO {
+                                carry = Some(b);
+                            } else if b.distance(held) < 0.01 && a != Vec3::ZERO {
+                                carry = Some(a);
+                            }
                         }
                     }
                     "GET_TOTAL_EVENTS" if camera_free => match args[0].int() {
@@ -112,7 +129,12 @@ impl Autoplayer {
                     }
                     "GET_PROPERTY" if args[0].int() == property::IN_HAND => {
                         let id = args[1].object();
+                        let recently_put_down = self
+                            .put_down
+                            .iter()
+                            .any(|(put, at)| *put == id && now - at < 60.0);
                         if world.hand.held != Some(id)
+                            && !recently_put_down
                             && world
                                 .get(id)
                                 .is_some_and(|o| o.pickupable && o.kind != ObjectType::Creature)
@@ -123,6 +145,9 @@ impl Autoplayer {
                     _ => {}
                 }
             }
+        }
+        if let Some(target) = carry {
+            actions.push(Action::Drop(target));
         }
         match fly {
             Some(target) if double_click => actions.push(Action::DoubleClick(target)),
@@ -167,23 +192,25 @@ impl Autoplayer {
                     );
                 }
                 Action::PickUp(id) => {
-                    let at = host.world.position(*id);
-                    host.world.hand.position = at;
-                    host.world.hand.held = Some(*id);
-                    self.note(&Some(format!("pick up {id}")));
+                    if host.world.pick_up(*id) {
+                        self.note(&Some(format!("pick up {id}")));
+                    }
                 }
                 Action::Drop(at) => {
-                    host.world.hand.position = *at;
-                    host.world.hand.dropped = host.world.hand.held.take();
-                }
-                Action::Throw(id, velocity) => {
-                    if host.world.hand.held == Some(*id) {
-                        host.world.hand.held = None;
+                    // Carry it over at the hand's pace, then put it down.
+                    let hand = &mut host.world.hand;
+                    let step = (*at - hand.position).clamp_length_max(25.0);
+                    hand.position += step;
+                    if hand.position.distance(*at) < 0.5 {
+                        let id = hand.held;
+                        host.world.drop_held();
+                        if let Some(id) = id {
+                            self.put_down.push((id, now));
+                        }
+                        self.note(&id.map(|id| format!("drop {id} at {at}")));
                     }
-                    if let Some(object) = host.world.get_mut(*id) {
-                        object.velocity = *velocity;
-                    }
                 }
+                Action::Throw(velocity) => host.world.throw_held(*velocity),
                 Action::Rotate(degrees) => host.world.rotate_camera(*degrees),
                 Action::Pitch(degrees) => host.world.pitch_camera(*degrees),
                 Action::Zoom(distance) => host.world.zoom_camera(*distance),

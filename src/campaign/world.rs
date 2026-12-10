@@ -631,6 +631,44 @@ impl World {
         }
     }
 
+    /// The player picks up an object with the hand.
+    pub fn pick_up(&mut self, id: u32) -> bool {
+        let Some(object) = self.get_mut(id) else {
+            return false;
+        };
+        if !object.pickupable {
+            return false;
+        }
+        object.velocity = Vec3::ZERO;
+        object.motion = None;
+        let at = object.position;
+        self.hand.position = at;
+        self.hand.held = Some(id);
+        true
+    }
+
+    /// The player puts down what the hand holds, on the ground below it.
+    pub fn drop_held(&mut self) {
+        let Some(id) = self.hand.held.take() else {
+            return;
+        };
+        let at = self.ground(self.hand.position);
+        if let Some(object) = self.get_mut(id) {
+            object.position = at;
+        }
+        self.hand.dropped = Some(id);
+    }
+
+    /// The player throws what the hand holds.
+    pub fn throw_held(&mut self, velocity: Vec3) {
+        let Some(id) = self.hand.held.take() else {
+            return;
+        };
+        if let Some(object) = self.get_mut(id) {
+            object.velocity = velocity;
+        }
+    }
+
     pub fn add_event(&mut self, event: i32, amount: f32) {
         *self.events.entry(event).or_default() += amount.abs();
     }
