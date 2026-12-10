@@ -480,6 +480,9 @@ enum Rule {
     },
     FadeOnCondition {
         seconds: f32,
+        /// Whether the atoms grow faint, shrink, or both.
+        alpha: bool,
+        shrink: bool,
     },
     RemoveOld {
         age: f32,
@@ -767,6 +770,8 @@ fn compile(file: &EffectFile) -> EffectKind {
                     group: class.group(),
                     rule: Rule::FadeOnCondition {
                         seconds: n("TimeToFadeOut", 1.0),
+                        alpha: class.flag("FadeAlpha"),
+                        shrink: class.flag("ShrinkScale"),
                     },
                     condition: start,
                     stop_on_close: false,
@@ -934,6 +939,8 @@ struct Atom {
     shade: f32,
     alpha: f32,
     fade_from: Option<f32>,
+    /// How much of its size is left to it and to what it made.
+    shrink: f32,
     frame: f32,
     removed: bool,
     /// Thrown and not yet landed.
@@ -956,6 +963,8 @@ struct Collection {
     removed: bool,
     /// Removed because the effect closed down.
     closed_out: bool,
+    /// How much its parents have shrunk, and the point they shrink towards.
+    shrink: (f32, Vec3),
     /// Where the parent has been, newest first, for trails.
     path: Vec<Vec3>,
 }
@@ -1151,11 +1160,34 @@ impl Effect {
             base_scale: base * scale,
             alpha: 1.0,
             fade_from: None,
+            shrink: 1.0,
             frame,
             removed: false,
             flying: false,
             facing: None,
         }
+    }
+
+    /// How much `atom` and everything above it have shrunk, and towards
+    /// where. One whose maker is gone keeps its size.
+    fn shrink_of(&self, atom: Option<u64>) -> (f32, Vec3) {
+        let whole = (1.0, Vec3::ZERO);
+        let Some(id) = atom else {
+            return whole;
+        };
+        self.collections
+            .iter()
+            .find_map(|c| {
+                let atom = c.atoms.iter().find(|a| a.id == id)?;
+                let (above, centre) = c.shrink;
+                let centre = if atom.shrink < 1.0 {
+                    atom.position
+                } else {
+                    centre
+                };
+                Some((above * atom.shrink, centre))
+            })
+            .unwrap_or(whole)
     }
 
     fn position_of(&self, atom: Option<u64>) -> Option<Vec3> {
@@ -1198,6 +1230,7 @@ impl Effect {
                 index += 1;
                 continue;
             }
+            self.collections[index].shrink = self.shrink_of(self.collections[index].parent);
             let parent_position = self.position_of(self.collections[index].parent);
             let parent_facing = self.facing_of(self.collections[index].parent);
             let first = !self.collections[index].created;
@@ -1607,10 +1640,20 @@ impl Effect {
                             collection.alpha = ramp(age, t0, t1, from, to);
                         }
                     }
-                    Rule::FadeOnCondition { seconds: span } if applies => {
+                    Rule::FadeOnCondition {
+                        seconds: span,
+                        alpha,
+                        shrink,
+                    } if applies => {
                         for atom in &mut collection.atoms {
                             let from = *atom.fade_from.get_or_insert(atom.age);
-                            atom.alpha = ramp(atom.age - from, 0.0, span, 1.0, 0.0);
+                            let left = ramp(atom.age - from, 0.0, span, 1.0, 0.0);
+                            if alpha {
+                                atom.alpha = left;
+                            }
+                            if shrink {
+                                atom.shrink = left;
+                            }
                         }
                     }
                     Rule::RemoveOld { age } if applies => {
@@ -1865,11 +1908,12 @@ impl Effect {
                     *channel *= atom.shade;
                 }
                 color[3] *= atom.alpha * collection.alpha;
+                let (shrunk, centre) = collection.shrink;
                 Some(Draw {
                     id: atom.id,
                     look: &creator.look,
-                    position: atom.position,
-                    size: atom.base_scale * atom.scale,
+                    position: centre.lerp(atom.position, shrunk),
+                    size: atom.base_scale * atom.scale * atom.shrink * shrunk,
                     color,
                     frame: atom.frame as u32,
                     facing: atom.facing,
@@ -1983,6 +2027,7 @@ impl Collection {
             created: false,
             removed: false,
             closed_out: false,
+            shrink: (1.0, Vec3::ZERO),
         }
     }
 }
@@ -2126,6 +2171,30 @@ ENDCLASS
         }
         assert_eq!(effect.draws().count(), 0);
         assert!(effect.finished());
+    }
+
+    #[test]
+    fn what_a_shrinking_root_made_shrinks_with_it() {
+        let shrinking = "BEGINCLASS EventConditionTrueOnCloseDown Closed\n\
+            BEGINPROPERTIES\nPROPERTY InvertResponse BOOL 0\nENDPROPERTIES\nENDCLASS\n\
+            BEGINCLASS AR_FadeOutOnceConditionTrue Shrink\nBEGINPROPERTIES\n\
+            PROPERTY ConditionStartFadeOut PERSIS_PNTR Closed\nPROPERTY Group INTEGER 0\n\
+            PROPERTY TimeToFadeOut FLOAT 2\nPROPERTY ShrinkScale BOOL 1\n\
+            ENDPROPERTIES\nENDCLASS\n";
+        let text = TWO_LEVELS.replace("FLOAT 1\n", "FLOAT 3\n") + shrinking;
+        let kind = Arc::new(compile(&parse_effect(&text)));
+        let mut effect = Effect::new(kind, Vec3::ZERO, 1);
+        let flat = |_: f32, _: f32| 0.0;
+        for _ in 0..5 {
+            effect.update(0.1, &flat);
+        }
+        let whole = effect.draws().next().unwrap().size;
+        effect.close_down();
+        for _ in 0..10 {
+            effect.update(0.1, &flat);
+        }
+        let part = effect.draws().next().unwrap().size;
+        assert!(part < whole * 0.8 && part > 0.0, "{part} of {whole}");
     }
 
     #[test]
