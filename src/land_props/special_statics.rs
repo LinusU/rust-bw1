@@ -190,9 +190,15 @@ pub(super) fn standalone_model(install: &Path, mesh: usize) -> io::Result<Vec<u8
         // Use the middle growth stage and neutral alignment for the static viewer.
         "b_temple12_l3d.zzz"
     };
-    let bytes = fs::read(install.join("Data/Citadel/OutsideMeshes").join(name))?;
+    unpack_model(&fs::read(
+        install.join("Data/Citadel/OutsideMeshes").join(name),
+    )?)
+}
+
+/// Inflates a standalone `.zzz` model.
+pub(super) fn unpack_model(bytes: &[u8]) -> io::Result<Vec<u8>> {
     // A standalone .zzz file starts with the decompressed byte count, then the zlib stream.
-    let size = word(&bytes, 0)?;
+    let size = word(bytes, 0)?;
     let mut mesh = Vec::new();
     ZlibDecoder::new(&bytes[4..])
         .take(size as u64 + 1)

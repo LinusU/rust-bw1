@@ -12,6 +12,7 @@ use bevy::{mesh::skinning::SkinnedMeshInverseBindposes, prelude::*};
 use super::{
     ABODE_TABLE, FEATURE_TABLE, MOBILE_STATIC_TABLE, MeshDirectory, Model, Pack, animals, invalid,
     parse_mesh, read_rgba4444, read_texture, record_name, section,
+    special_statics::unpack_model,
     villagers::{self, RenderPart, Rig, WalkClip},
     word,
 };
@@ -168,6 +169,61 @@ impl ModelLibrary {
                 binds,
             ),
         })
+    }
+
+    /// Spawns the inside of the player's temple: the main hall, its floor
+    /// and its pool. The walls carry their own lighting, so the hall is
+    /// drawn unlit.
+    pub fn spawn_temple(
+        &self,
+        transform: Transform,
+        commands: &mut Commands,
+        assets: &mut ModelAssets,
+    ) -> io::Result<Entity> {
+        let folder = self.install.join("Data/Citadel/engine");
+        let mut parts = Vec::new();
+        for file in ["main_l3d.zzz", "mainfloor_l3d.zzz", "mainwater_l3d.zzz"] {
+            let bytes = unpack_model(&fs::read(folder.join(file))?)?;
+            let mut model = parse_mesh(&bytes, false, false)?;
+            for part in &mut model.parts {
+                part.material.unlit = true;
+            }
+            parts.extend(
+                self.upload(model, &embedded_skins(&bytes)?, assets, usize::MAX, None)
+                    .parts,
+            );
+        }
+        Ok(commands
+            .spawn((transform, Visibility::default()))
+            .with_children(|hall| {
+                for (mesh, material) in parts {
+                    hall.spawn((Mesh3d(mesh), MeshMaterial3d(material)));
+                }
+            })
+            .id())
+    }
+
+    /// The camera's way into the temple: positions and focus points in the
+    /// hall's frame, one every `seconds`.
+    pub fn temple_entrance(&self) -> io::Result<(Vec<(Vec3, Vec3)>, f32)> {
+        let bytes = fs::read(self.install.join("Data/Citadel/engine/main.cam"))?;
+        let millis = word(&bytes, 4)?;
+        let count = word(&bytes, 8)?;
+        let frames = section(&bytes, 12, count, 24)?;
+        let poses = frames
+            .chunks_exact(24)
+            .map(|frame| {
+                let float = |at: usize| f32::from_le_bytes(frame[at..at + 4].try_into().unwrap());
+                (
+                    Vec3::new(float(0), float(4), -float(8)),
+                    Vec3::new(float(12), float(16), -float(20)),
+                )
+            })
+            .collect::<Vec<_>>();
+        if poses.is_empty() {
+            return Err(invalid("empty temple camera path"));
+        }
+        Ok((poses, millis as f32 / 1000.0 / count as f32))
     }
 
     fn load(&self, look: Look, assets: &mut ModelAssets) -> io::Result<Loaded> {

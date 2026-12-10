@@ -172,6 +172,7 @@ pub fn run(
                 advance_scripts,
                 sync_objects,
                 sync_camera,
+                temple_view,
                 draw_ui,
                 draw_captions,
             )
@@ -347,20 +348,17 @@ fn setup_ui(mut commands: Commands) {
                 position_type: PositionType::Absolute,
                 left: px(0),
                 right: px(0),
-                top: px(0),
-                bottom: px(0),
-                align_items: AlignItems::Center,
+                bottom: px(10),
                 justify_content: JustifyContent::Center,
                 ..default()
             },
-            BackgroundColor(Color::srgba(0.1, 0.06, 0.02, 0.88)),
             Visibility::Hidden,
             TempleOverlay,
         ))
         .with_children(|overlay| {
             overlay.spawn((
-                Text::new("Inside your Temple\n\nPress Esc to leave"),
-                TextFont::from_font_size(30.0),
+                Text::new("Esc: back to the land"),
+                TextFont::from_font_size(16.0),
                 TextColor(Color::srgb(1.0, 0.86, 0.55)),
                 TextLayout::justify(Justify::Center),
             ));
@@ -552,6 +550,85 @@ fn hand_pose(at: Vec3, eye: Vec3) -> Transform {
     Transform::from_translation(at + Vec3::Y * (2.0 + scale * 60.0))
         .with_rotation(rotation)
         .with_scale(Vec3::splat(scale))
+}
+
+/// Where the temple's hall is drawn: high above any land, out of sight.
+const TEMPLE_HALL: Vec3 = Vec3::new(0.0, 6000.0, 0.0);
+
+/// The temple's hall and the camera's way into it.
+#[derive(Resource)]
+struct TempleHall {
+    hall: Entity,
+    poses: Vec<(Vec3, Vec3)>,
+    seconds_per_pose: f32,
+}
+
+/// Shows the inside of the temple while the player is in it, flying the
+/// camera in along the original path.
+#[allow(clippy::too_many_arguments)]
+fn temple_view(
+    mut commands: Commands,
+    game: Res<Game>,
+    library: Option<Res<ModelLibrary>>,
+    hall: Option<Res<TempleHall>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut images: ResMut<Assets<Image>>,
+    mut inverse_binds: ResMut<Assets<SkinnedMeshInverseBindposes>>,
+    mut view: Query<&mut Transform, With<Camera3d>>,
+    mut visibility: Query<&mut Visibility>,
+) {
+    let world = game.campaign.world();
+    let Some(hall) = hall else {
+        if world.inside_temple.is_some()
+            && let Some(library) = library
+        {
+            let mut assets = ModelAssets {
+                meshes: &mut meshes,
+                materials: &mut materials,
+                images: &mut images,
+                inverse_binds: &mut inverse_binds,
+            };
+            match library
+                .spawn_temple(
+                    Transform::from_translation(TEMPLE_HALL),
+                    &mut commands,
+                    &mut assets,
+                )
+                .and_then(|hall| Ok((hall, library.temple_entrance()?)))
+            {
+                Ok((hall, (poses, seconds_per_pose))) => commands.insert_resource(TempleHall {
+                    hall,
+                    poses,
+                    seconds_per_pose,
+                }),
+                Err(error) => eprintln!("Temple hall unavailable: {error}"),
+            }
+        }
+        return;
+    };
+    if let Ok(mut shown) = visibility.get_mut(hall.hall) {
+        *shown = if world.inside_temple.is_some() {
+            Visibility::Visible
+        } else {
+            Visibility::Hidden
+        };
+    }
+    let Some(since) = world.inside_temple else {
+        return;
+    };
+    let step = ((world.time - since) as f32 / hall.seconds_per_pose).max(0.0);
+    let index = (step as usize).min(hall.poses.len() - 1);
+    let next = (index + 1).min(hall.poses.len() - 1);
+    let blend = step.fract();
+    let (position, focus) = (
+        hall.poses[index].0.lerp(hall.poses[next].0, blend),
+        hall.poses[index].1.lerp(hall.poses[next].1, blend),
+    );
+    if let Ok(mut transform) = view.single_mut() {
+        *transform = Transform::from_translation(TEMPLE_HALL + position)
+            .looking_at(TEMPLE_HALL + focus, Vec3::Y);
+    }
 }
 
 /// Where the ray under the cursor meets the land, in game coordinates.
@@ -909,6 +986,9 @@ fn sync_objects(
 }
 
 fn sync_camera(game: Res<Game>, mut view: Single<&mut Transform, With<Camera3d>>) {
+    if game.campaign.world().inside_temple.is_some() {
+        return;
+    }
     let camera = &game.campaign.world().camera;
     let position = world_position(camera.position.to_array());
     let focus = world_position(camera.focus.to_array());
