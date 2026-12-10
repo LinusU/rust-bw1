@@ -365,7 +365,10 @@ fn setup_ui(mut commands: Commands) {
                 left: px(0),
                 right: px(0),
                 bottom: percent(12.5),
+                // The original's band keeps its height however much is said.
+                min_height: percent(12.7),
                 padding: UiRect::axes(px(18), px(6)),
+                justify_content: JustifyContent::Center,
                 flex_direction: FlexDirection::Column,
                 align_items: AlignItems::Center,
                 ..default()
