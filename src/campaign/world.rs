@@ -446,6 +446,8 @@ pub const PULLING: i32 = 2007;
 pub const PULL_REACH: f32 = 15.0;
 /// How fast a creature pulls, in height per second.
 pub const CREATURE_PULL: f32 = 40.0;
+/// How much health a resting creature regains each second.
+pub const CREATURE_HEALING: f32 = 0.005;
 /// How fast a released totem sinks, in height per second.
 pub const SINK: f32 = 10.0;
 /// How far a pullable thing can be pulled when no script says.
@@ -1281,6 +1283,17 @@ impl World {
         }
         self.update_fights(seconds);
         self.update_pulling(seconds);
+        // Creatures out of a fight recover their health.
+        let fighting: Vec<u32> = self.fights.iter().flat_map(|(a, b)| [*a, *b]).collect();
+        for object in self.objects.values_mut() {
+            if object.alive
+                && object.kind == ObjectType::Creature
+                && object.health < 1.0
+                && !fighting.contains(&object.id)
+            {
+                object.health = (object.health + CREATURE_HEALING * seconds).min(1.0);
+            }
+        }
         let mut flocks: Vec<(u32, Vec3)> = Vec::new();
         let mut landings: Vec<(Vec3, f32)> = Vec::new();
         let mut knocked: Vec<(u32, Vec3)> = Vec::new();
