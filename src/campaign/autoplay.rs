@@ -19,11 +19,15 @@ pub struct Autoplayer {
     /// Seconds a line stays up before the player dismisses it.
     pub reading_delay: f64,
     pub actions: Vec<String>,
-    last_click: Option<(u32, f64)>,
+    /// When the player last clicked each object and how often, to take
+    /// turns between the objects scripts wait on.
+    clicks: std::collections::HashMap<u32, (f64, u32)>,
     /// Objects the player put down and when, so it does not pick them
     /// straight back up.
     put_down: Vec<(u32, f64)>,
     last_throw: f64,
+    /// Where the player has taken each object before.
+    tried: std::collections::HashMap<u32, Vec<Vec3>>,
 }
 
 /// What the player decided to do this tick.
@@ -43,6 +47,8 @@ pub enum Action {
     LeaveTemple,
     /// Throw something into a town to impress it.
     Impress(u32),
+    /// Move the empty hand over a place.
+    Hover(Vec3),
 }
 
 impl Autoplayer {
@@ -67,14 +73,23 @@ impl Autoplayer {
         let camera_free = world.camera.owner.is_none();
         let camera = world.camera.position;
         let held = world.hand.held.map(|id| world.position(id));
-        let mut carry: Option<Vec3> = None;
+        // Places a script measures the held object against.
+        let mut carry: Vec<Vec3> = Vec::new();
+        let hand = world.hand.position;
+        let mut hover: Option<Vec3> = None;
         let mut fly: Option<Vec3> = None;
         let mut double_click = false;
+        let mut pick_ups: Vec<u32> = Vec::new();
+        let mut receptacle: Option<Vec3> = None;
+        let mut click_candidates: Vec<u32> = Vec::new();
+        // Act on what the storyline's tasks wait for, the most recently
+        // started first.
         let calls = focus
             .iter()
             .rev()
-            .find_map(|task| host.polls.get(task).filter(|calls| !calls.is_empty()));
-        if let Some(calls) = calls {
+            .filter_map(|task| host.polls.get(task))
+            .flatten();
+        {
             for (index, args) in calls {
                 let name = NATIVES[*index].name;
                 match name {
@@ -96,14 +111,24 @@ impl Autoplayer {
                         {
                             fly = Some(target);
                         }
+                        // Move the hand over what a script measures it against.
+                        if world.hand.held.is_none() && hover.is_none() {
+                            if a.distance(hand) < 0.01 && b != Vec3::ZERO && b.distance(hand) > 2.0
+                            {
+                                hover = Some(b);
+                            } else if b.distance(hand) < 0.01
+                                && a != Vec3::ZERO
+                                && a.distance(hand) > 2.0
+                            {
+                                hover = Some(a);
+                            }
+                        }
                         // Carry what the hand holds to where a script wants it.
-                        if let Some(held) = held
-                            && carry.is_none()
-                        {
+                        if let Some(held) = held {
                             if a.distance(held) < 0.01 && b != Vec3::ZERO {
-                                carry = Some(b);
+                                carry.push(b);
                             } else if b.distance(held) < 0.01 && a != Vec3::ZERO {
-                                carry = Some(a);
+                                carry.push(a);
                             }
                         }
                     }
@@ -116,6 +141,13 @@ impl Autoplayer {
                         }
                         _ => {}
                     },
+                    // A puzzle object that reports what rests on it.
+                    "OBJECT_INFO_BITS" if held.is_some() => {
+                        let at = world.position(args[0].object());
+                        if at != Vec3::ZERO {
+                            receptacle = receptacle.or(Some(at));
+                        }
+                    }
                     "INSIDE_TEMPLE" => match world.inside_temple {
                         None => actions.push(Action::EnterTemple),
                         Some(since) if now - since > 8.0 => actions.push(Action::LeaveTemple),
@@ -123,36 +155,78 @@ impl Autoplayer {
                     },
                     "GAME_THING_CLICKED" => {
                         let id = args[0].object();
-                        let recent = self
-                            .last_click
-                            .is_some_and(|(last, at)| last == id && now - at < 1.0);
-                        if id != 0 && world.get(id).is_some() && !recent {
-                            actions.push(Action::Click(id));
+                        if id != 0 && world.get(id).is_some() {
+                            click_candidates.push(id);
                         }
                     }
                     "GET_PROPERTY" if args[0].int() == property::IN_HAND => {
                         let id = args[1].object();
-                        let recently_put_down = self
-                            .put_down
-                            .iter()
-                            .any(|(put, at)| *put == id && now - at < 60.0);
-                        if world.hand.held != Some(id)
-                            && !recently_put_down
+                        if world.hand.held.is_none()
                             && world
                                 .get(id)
                                 .is_some_and(|o| o.pickupable && o.kind != ObjectType::Creature)
                         {
-                            actions.push(Action::PickUp(id));
+                            pick_ups.push(id);
                         }
                     }
                     _ => {}
                 }
             }
         }
-        if let Some(target) = carry {
+        // One click a tick. Click each thing twice, as some choices ask for
+        // confirmation, before moving on to the next.
+        let click = click_candidates
+            .iter()
+            .copied()
+            .filter(|id| self.clicks.get(id).is_none_or(|(at, _)| now - at > 1.5))
+            .min_by_key(
+                |id| match self.clicks.get(id).map_or(0, |(_, count)| *count) {
+                    1 => 0,
+                    count => count + 1,
+                },
+            );
+        if let Some(id) = click {
+            actions.push(Action::Click(id));
+        }
+        // Pick up one thing, preferring what has been tried least: a script
+        // may watch several objects when only one of them is wanted.
+        let tries = |id: u32| self.put_down.iter().filter(|(put, _)| *put == id).count();
+        let last_put = |id: u32| {
+            self.put_down
+                .iter()
+                .filter(|(put, _)| *put == id)
+                .map(|(_, at)| *at)
+                .fold(f64::NEG_INFINITY, f64::max)
+        };
+        if let Some(id) = pick_ups
+            .iter()
+            .copied()
+            .filter(|id| now - last_put(*id) > 60.0)
+            .min_by_key(|id| tries(*id))
+        {
+            actions.push(Action::PickUp(id));
+        }
+        // Take the held object somewhere it has not been taken yet.
+        let mut targets: Vec<Vec3> = receptacle
+            .into_iter()
+            .chain(carry.iter().copied())
+            .collect();
+        targets.dedup_by(|a, b| a.distance(*b) < 1.0);
+        let tried = world
+            .hand
+            .held
+            .and_then(|id| self.tried.get(&id))
+            .cloned()
+            .unwrap_or_default();
+        let untried = targets
+            .iter()
+            .copied()
+            .find(|target| !tried.iter().any(|at| at.distance(*target) < 1.0));
+        if let Some(target) = untried.or(targets.first().copied()) {
             actions.push(Action::Drop(target));
         }
-        if actions.is_empty() && fly.is_none() && carry.is_none() && now - self.last_throw > 1.5 {
+        if actions.is_empty() && fly.is_none() && targets.is_empty() && now - self.last_throw > 1.5
+        {
             // With nothing else to do, win over towns the scripts watch.
             let watched = host
                 .polls
@@ -174,6 +248,9 @@ impl Autoplayer {
             if let Some(town) = watched {
                 actions.push(Action::Impress(town));
             }
+        }
+        if let Some(target) = hover {
+            actions.push(Action::Hover(target));
         }
         match fly {
             Some(target) if double_click => actions.push(Action::DoubleClick(target)),
@@ -208,7 +285,8 @@ impl Autoplayer {
                 }
                 Action::Click(id) => {
                     host.world.input.clicked = Some(*id);
-                    self.last_click = Some((*id, now));
+                    let count = self.clicks.get(id).map_or(0, |(_, count)| *count);
+                    self.clicks.insert(*id, (now, count + 1));
                     self.note(
                         &host
                             .world
@@ -232,6 +310,12 @@ impl Autoplayer {
                         host.world.drop_held();
                         if let Some(id) = id {
                             self.put_down.push((id, now));
+                            let tried = self.tried.entry(id).or_default();
+                            if tried.iter().any(|t| t.distance(*at) < 1.0) {
+                                // Every place has been tried: start over.
+                                tried.clear();
+                            }
+                            tried.push(*at);
                         }
                         self.note(&id.map(|id| format!("drop {id} at {at}")));
                     }
@@ -240,6 +324,10 @@ impl Autoplayer {
                 Action::Rotate(degrees) => host.world.rotate_camera(*degrees),
                 Action::Pitch(degrees) => host.world.pitch_camera(*degrees),
                 Action::Zoom(distance) => host.world.zoom_camera(*distance),
+                Action::Hover(at) => {
+                    let hand = &mut host.world.hand;
+                    hand.position += (*at - hand.position).clamp_length_max(25.0);
+                }
                 Action::Impress(town) => {
                     self.last_throw = now;
                     let at = host.world.position(*town);
