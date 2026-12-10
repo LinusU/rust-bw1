@@ -971,6 +971,10 @@ fn advance_scripts(mut game: ResMut<Game>, time: Res<Time>) {
     }
 }
 
+/// World units for one unit of a creature mesh: a young creature, at scale
+/// 1, stands about seven units tall, as in the original's choosing scene.
+const CREATURE_SIZE: f32 = 0.1;
+
 /// The original model a script object is drawn with, if it has a body.
 fn look(object: &super::world::Object) -> Option<Look> {
     let subtype = usize::try_from(object.subtype).ok();
@@ -1061,9 +1065,13 @@ fn sync_objects(
         let Some(look) = look(object) else {
             continue;
         };
+        let size = match look {
+            Look::Creature(_) => CREATURE_SIZE,
+            _ => 1.0,
+        };
         let base = Transform::from_translation(world_position(object.position.to_array()))
             .with_rotation(Quat::from_rotation_y(-object.angle))
-            .with_scale(Vec3::splat(object.scale));
+            .with_scale(Vec3::splat(object.scale * size));
         let Some(entity) = library.spawn(look, base, &mut commands, &mut assets) else {
             // Remember that it has no body, so it is not tried again.
             visuals.by_object.insert(object.id, Entity::PLACEHOLDER);
