@@ -63,11 +63,15 @@ pub fn call(
                     .filter(|id| world.get(*id).is_some())
                     .unwrap_or(0)
             } else {
+                // The player's latest creature: a newly loaded one replaces
+                // the last.
                 world
                     .objects
                     .values()
-                    .find(|o| o.alive && o.kind == ObjectType::Creature && o.player == player)
-                    .map_or(0, |o| o.id)
+                    .filter(|o| o.alive && o.kind == ObjectType::Creature && o.player == player)
+                    .map(|o| o.id)
+                    .max()
+                    .unwrap_or(0)
             };
             vec![Value::Object(id)]
         }
