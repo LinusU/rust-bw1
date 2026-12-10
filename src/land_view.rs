@@ -426,6 +426,10 @@ pub(crate) fn spawn_terrain(
                     Mesh3d(meshes.add(mesh)),
                     MeshMaterial3d(surfaces.add(LandSurface {
                         base: StandardMaterial {
+                            // Matched against captures of the original, which
+                            // lights its land more dimly than its models.
+                            // Alpha marks water, so it stays one.
+                            base_color: Color::linear_rgb(0.5, 0.56, 0.45),
                             base_color_texture: Some(texture),
                             perceptual_roughness: 1.0,
                             reflectance: 0.0,
