@@ -190,7 +190,6 @@ pub fn call(
         | "CREATURE_LEARN_EVERYTHING"
         | "CREATURE_LEARN_EVERYTHING_EXCLUDING"
         | "SET_CREATURE_AUTO_FIGHTING"
-        | "SET_CREATURE_QUEUE_FIGHT_MOVE"
         | "CREATURE_FORCE_FRIENDS"
         | "CREATURE_IN_DEV_SCRIPT"
         | "SET_CREATURE_IN_TEMPLE"
@@ -222,8 +221,17 @@ pub fn call(
         }
         "IS_CREATURE_AVAILABLE" => vec![Value::Bool(true)],
         "IS_FIGHTING" => vec![Value::Bool(world.is_fighting(a[0].object()))],
-        "GET_CREATURE_FIGHT_ACTION" => vec![Value::Float(0.0)],
-        "CREATURE_FIGHT_QUEUE_HITS" => vec![Value::Float(0.0)],
+        "GET_CREATURE_FIGHT_ACTION" => {
+            vec![Value::Float(world.fight_action(a[0].object()) as f32)]
+        }
+        "CREATURE_FIGHT_QUEUE_HITS" => {
+            let hits = world.fight_hits.get(&a[0].object()).copied().unwrap_or(0);
+            vec![Value::Float(hits as f32)]
+        }
+        "SET_CREATURE_QUEUE_FIGHT_MOVE" => {
+            world.queue_fight_move(a[0].object(), a[1].int());
+            vec![]
+        }
         "GET_DESIRE" => vec![Value::Float(0.0)],
         "GET_INTERACTION_MAGNITUDE" => {
             let magnitude = world

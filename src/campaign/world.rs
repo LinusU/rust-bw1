@@ -392,6 +392,10 @@ pub struct World {
     pub hand_demo_until: f64,
     /// Creatures fighting each other, in pairs.
     pub fights: Vec<(u32, u32)>,
+    /// Each fighter's current move, and until when it lasts.
+    pub fight_moves: BTreeMap<u32, (i32, f64)>,
+    /// Blows each fighter has landed in its current fight.
+    pub fight_hits: BTreeMap<u32, u32>,
     /// How often each object has done each creature action.
     pub actions: BTreeMap<(u32, i32), u32>,
     /// Kinds of gate stone each plinth has received.
@@ -433,6 +437,20 @@ pub const FETCH_REACH: f32 = 8.0;
 pub const LEASH_REACH: f32 = 120.0;
 /// How close a creature on the leash walks up to the hand.
 const LEASH_STOP: f32 = LEASH_SLACK * 0.5;
+/// Moves fighters make, as `GET_CREATURE_FIGHT_ACTION` reports them.
+pub mod fight {
+    pub const NONE: i32 = 0;
+    pub const BLOCK: i32 = 1;
+    pub const DODGE: i32 = 2;
+    pub const STRIKE: i32 = 3;
+    /// Reactions to a blow landing high, in the middle and low.
+    pub const HIT_HIGH: i32 = 6;
+    /// How long a move lasts, in seconds.
+    pub const MOVE_TIME: f64 = 3.0;
+    /// How far a dodge steps aside.
+    pub const DODGE_STEP: f32 = 8.0;
+}
+
 /// Property scripts read as a fighter's remaining strength, from 0 to 1.
 pub const FIGHT_HEALTH: i32 = 33;
 /// Strength a fighter loses each second of a fight.
@@ -550,6 +568,8 @@ impl World {
             plinths: BTreeMap::new(),
             actions: BTreeMap::new(),
             fights: Vec::new(),
+            fight_moves: BTreeMap::new(),
+            fight_hits: BTreeMap::new(),
             movie: None,
             inside_temple: None,
             events: Default::default(),
@@ -571,6 +591,8 @@ impl World {
         self.challenges.clear();
         self.plinths.clear();
         self.fights.clear();
+        self.fight_moves.clear();
+        self.fight_hits.clear();
         self.screen_texts.clear();
         self.hand.held = None;
         self.land_name = name.to_owned();
@@ -892,6 +914,8 @@ impl World {
             }
         }
         self.fights.push((a, b));
+        self.fight_hits.remove(&a);
+        self.fight_hits.remove(&b);
         self.say(format!("{a} fights {b}"));
     }
 
@@ -904,17 +928,68 @@ impl World {
         let Some(creature) = self.creature else {
             return;
         };
-        let opponent = self.fights.iter().find_map(|(a, b)| {
-            (*a == creature)
-                .then_some(*b)
-                .or((*b == creature).then_some(*a))
-        });
-        if let Some(opponent) = opponent
-            && let Some(object) = self.get_mut(opponent)
-        {
+        let Some(opponent) = self.opponent(creature) else {
+            return;
+        };
+        let hits = self.fight_hits.entry(creature).or_default();
+        *hits += 1;
+        // The blow lands high, in the middle or low in turn.
+        let reaction = fight::HIT_HIGH + (*hits % 3) as i32;
+        let until = self.time + fight::MOVE_TIME;
+        self.fight_moves.insert(creature, (fight::STRIKE, until));
+        self.fight_moves.insert(opponent, (reaction, until));
+        if let Some(object) = self.get_mut(opponent) {
             let health = object.properties.entry(FIGHT_HEALTH).or_insert(1.0);
             *health = (*health - BLOW).max(0.0);
         }
+    }
+
+    /// The player's creature blocks the blows coming at it.
+    pub fn block(&mut self) {
+        if let Some(creature) = self.creature.filter(|id| self.is_fighting(*id)) {
+            let until = self.time + fight::MOVE_TIME;
+            self.fight_moves.insert(creature, (fight::BLOCK, until));
+        }
+    }
+
+    /// The player's creature steps aside, towards `to`.
+    pub fn dodge(&mut self, to: Vec3) {
+        let Some(creature) = self.creature.filter(|id| self.is_fighting(*id)) else {
+            return;
+        };
+        let until = self.time + fight::MOVE_TIME;
+        self.fight_moves.insert(creature, (fight::DODGE, until));
+        if let Some(object) = self.get_mut(creature) {
+            let from = object.position;
+            let step = (to - from).with_y(0.0).clamp_length_max(fight::DODGE_STEP);
+            object.motion = Some(Motion {
+                target: from + step,
+                radius: 1.0,
+                speed: object.kind.speed(),
+            });
+        }
+    }
+
+    /// A fighter starts a move, as scripts queue for the creatures they
+    /// control.
+    pub fn queue_fight_move(&mut self, id: u32, action: i32) {
+        let until = self.time + fight::MOVE_TIME;
+        self.fight_moves.insert(id, (action, until));
+    }
+
+    /// What a fighter is doing in its fight right now.
+    pub fn fight_action(&self, id: u32) -> i32 {
+        self.fight_moves
+            .get(&id)
+            .filter(|(_, until)| *until > self.time)
+            .map_or(fight::NONE, |(action, _)| *action)
+    }
+
+    /// Whoever `id` is fighting.
+    pub fn opponent(&self, id: u32) -> Option<u32> {
+        self.fights
+            .iter()
+            .find_map(|(a, b)| (*a == id).then_some(*b).or((*b == id).then_some(*a)))
     }
 
     /// Fighters wear each other down until one is beaten.
