@@ -11,6 +11,7 @@ mod land_villages;
 mod legacy;
 mod legacy_inventory;
 mod lhvm;
+mod spell_effects;
 mod terrain;
 
 use std::{
