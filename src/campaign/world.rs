@@ -223,6 +223,12 @@ impl Object {
             && self.alive
     }
 
+    /// Whether this is a village store, where food and wood are kept.
+    pub fn is_store(&self) -> bool {
+        self.kind == ObjectType::Store
+            || (self.kind == ObjectType::Abode && self.name.ends_with("STORAGE_PIT"))
+    }
+
     pub fn flat(&self) -> Vec2 {
         Vec2::new(self.position.x, self.position.z)
     }
@@ -452,6 +458,21 @@ pub const CREATURE_HEALING: f32 = 0.005;
 pub const SINK: f32 = 10.0;
 /// How far a pullable thing can be pulled when no script says.
 pub const PULL_TOP: f32 = 100.0;
+
+/// Miracle kinds, as `OneShotSpell` subtypes.
+pub mod miracle {
+    pub const FOOD: i32 = 3;
+}
+
+/// Resource slots of stores and towns.
+pub mod resource {
+    pub const FOOD: usize = 0;
+}
+
+/// How close to a store a miracle must come down to fill it.
+pub const MIRACLE_REACH: f32 = 40.0;
+/// How much food a food miracle brings.
+pub const MIRACLE_FOOD: f32 = 500.0;
 
 /// How fast thrown objects fall, in game units per second squared.
 pub const GRAVITY: f32 = 30.0;
@@ -738,6 +759,10 @@ impl World {
 
     /// The player picks up an object with the hand.
     pub fn pick_up(&mut self, id: u32) -> bool {
+        // One-shot miracles are tapped, not carried.
+        if self.tap_miracle(id) {
+            return true;
+        }
         let Some(object) = self.get_mut(id) else {
             return false;
         };
@@ -763,6 +788,56 @@ impl World {
         }
         self.hand.dropped = Some(id);
         self.feed_creature(id);
+        self.cast_miracle(id);
+    }
+
+    /// Tapping a one-shot miracle readies it in the empty hand, to be cast
+    /// where the hand next lets go.
+    pub fn tap_miracle(&mut self, id: u32) -> bool {
+        let Some(spell) = self
+            .get(id)
+            .filter(|o| o.kind == ObjectType::OneShotSpell && o.pickupable)
+        else {
+            return false;
+        };
+        if self.hand.held.is_some() {
+            return false;
+        }
+        let subtype = spell.subtype;
+        let ready = self.create(ObjectType::OneShotSpell, subtype, self.hand.position);
+        self.delete(id);
+        self.hand.held = Some(ready);
+        self.say(format!("miracle {subtype} ready in hand"));
+        true
+    }
+
+    /// A miracle the hand lets go of takes effect where it comes down.
+    fn cast_miracle(&mut self, id: u32) {
+        let Some(spell) = self.get(id).filter(|o| o.kind == ObjectType::OneShotSpell) else {
+            return;
+        };
+        let (subtype, at) = (spell.subtype, spell.position);
+        if spell.velocity != Vec3::ZERO {
+            // Thrown: it acts when it lands.
+            return;
+        }
+        if subtype == miracle::FOOD {
+            // Food fills the nearest store, or the village's if none is close.
+            let store = self
+                .objects
+                .values()
+                .filter(|o| o.alive && o.is_store())
+                .map(|o| (o.position.distance(at), o.id))
+                .filter(|(distance, _)| *distance < MIRACLE_REACH)
+                .min_by(|a, b| a.0.total_cmp(&b.0));
+            if let Some((_, store)) = store
+                && let Some(store) = self.get_mut(store)
+            {
+                store.resources[resource::FOOD] += MIRACLE_FOOD;
+            }
+        }
+        self.say(format!("miracle {subtype} cast at {:.0},{:.0}", at.x, at.z));
+        self.delete(id);
     }
 
     /// The player's creature eats food put down right in front of it.
@@ -771,7 +846,10 @@ impl World {
             return;
         };
         let near = self.position(food).distance(self.position(creature)) < FEEDING_DISTANCE;
-        let edible = self.get(food).is_some_and(|o| o.kind.is_edible());
+        // People put down in front of it are left alone; livestock is food.
+        let edible = self
+            .get(food)
+            .is_some_and(|o| matches!(o.kind, ObjectType::Animal | ObjectType::Bird));
         if !(near && edible) {
             return;
         }
@@ -998,6 +1076,9 @@ impl World {
     pub fn click(&mut self, id: u32) -> bool {
         use super::creature::{LEASHED_TO, LEASHED_TO_HAND};
         self.input.clicked = Some(id);
+        if self.tap_miracle(id) {
+            return true;
+        }
         self.hand.locked = (Some(id) == self.creature || self.is_pullable(id)).then_some(id);
         // The creature lets go of whatever it held up when the hand takes it.
         if Some(id) == self.creature
@@ -1297,6 +1378,7 @@ impl World {
         let mut flocks: Vec<(u32, Vec3)> = Vec::new();
         let mut landings: Vec<(Vec3, f32)> = Vec::new();
         let mut knocked: Vec<(u32, Vec3)> = Vec::new();
+        let mut cast: Vec<u32> = Vec::new();
         for object in self.objects.values_mut() {
             if Some(object.id) == held {
                 continue;
@@ -1313,6 +1395,9 @@ impl World {
                     landings.push((object.position, impact * object.scale.max(0.5)));
                     if let Some(target) = object.properties.remove(&THROWN_AT) {
                         knocked.push((target as u32, object.position));
+                    }
+                    if object.kind == ObjectType::OneShotSpell {
+                        cast.push(object.id);
                     }
                 }
                 continue;
@@ -1359,6 +1444,9 @@ impl World {
             && let Some(object) = self.objects.get_mut(&id)
         {
             object.position = self.hand.position + Vec3::Y * 4.0;
+        }
+        for id in cast {
+            self.cast_miracle(id);
         }
         // Whatever a thrown object was aimed at is knocked off its feet.
         for (target, at) in knocked {
