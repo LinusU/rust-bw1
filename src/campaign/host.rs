@@ -1062,6 +1062,7 @@ impl CampaignHost {
             | "SET_CAN_BUILD_WORSHIPSITE"
             | "SET_MAGIC_PROPERTIES"
             | "SET_MAGIC_RADIUS" => vec![],
+            "OBJECT_INFO_BITS" => float(world.info_bits(a[0].object())),
             "INSIDE_TEMPLE" => boolean(world.inside_temple.is_some()),
             "GET_TOTAL_EVENTS" => float(world.events.get(&a[0].int()).copied().unwrap_or(0.0)),
             "GET_ACTION_COUNT" => float(0.0),
@@ -1282,8 +1283,7 @@ impl CampaignHost {
             | "CREATE_REACTION"
             | "REMOVE_REACTION_OF_TYPE"
             | "DANCE_CREATE"
-            | "SET_DIE_ROLL_CHECK"
-            | "OBJECT_INFO_BITS" => {
+            | "SET_DIE_ROLL_CHECK" => {
                 if name == "START_MUSIC" {
                     self.world.music = Some(a[0].int());
                 } else if name == "STOP_MUSIC" {
