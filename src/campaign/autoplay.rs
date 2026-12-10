@@ -14,6 +14,8 @@ use super::{
 };
 use crate::lhvm::{NATIVES, vm::TaskId};
 
+/// A pause this long between sounds starts a new sequence.
+const RING_GAP: f64 = 3.0;
 /// How long the player keeps trying to win over a town a script looked at.
 const WATCH_MEMORY: f64 = 60.0;
 
@@ -29,6 +31,12 @@ pub struct Autoplayer {
     /// straight back up.
     put_down: Vec<(u32, f64)>,
     last_throw: f64,
+    /// Objects scripts last sounded out in turn, how many of them the
+    /// player has clicked since, and when the last one sounded.
+    sequence: Vec<u32>,
+    replayed: usize,
+    last_ring: f64,
+    last_replay: f64,
     /// Towns scripts watched, and when.
     watched: std::collections::HashMap<u32, f64>,
     /// Where scripts measured the leashed creature against last tick.
@@ -108,6 +116,7 @@ impl Autoplayer {
         let mut receptacle: Option<Vec3> = None;
         let mut click_candidates: Vec<u32> = Vec::new();
         let mut stroke = false;
+        let mut rung: Vec<u32> = Vec::new();
         let mut hold_lock = false;
         // What the hand, holding the leash, tells the creature to fetch.
         let mut leash_click: Option<u32> = None;
@@ -119,8 +128,17 @@ impl Autoplayer {
             .filter_map(|task| host.polls.get(task))
             .flatten();
         {
+            let mut last_position: Option<u32> = None;
             for (index, args) in calls {
                 let name = NATIVES[*index].name;
+                // A script sounding something out, as in a sequence to repeat.
+                if name == "PLAY_SOUND_EFFECT"
+                    && let Some(id) = last_position
+                    && self.clicks.get(&id).is_none_or(|(at, _)| now - at > 1.0)
+                {
+                    rung.push(id);
+                }
+                last_position = (name == "GET_POSITION").then(|| args[0].object());
                 match name {
                     "GET_DISTANCE" => {
                         let a = Vec3::new(args[0].float(), args[1].float(), args[2].float());
@@ -306,9 +324,31 @@ impl Autoplayer {
                     count => count + 1,
                 },
             );
+        // Repeat the last sequence of objects scripts sounded out.
+        for id in rung {
+            if now - self.last_ring > RING_GAP {
+                self.sequence.clear();
+                self.replayed = 0;
+            }
+            self.sequence.push(id);
+            self.last_ring = now;
+        }
+        let replay = self
+            .sequence
+            .get(self.replayed)
+            .copied()
+            .filter(|id| click_candidates.contains(id) && now - self.last_ring > 0.5)
+            .filter(|_| now - self.last_replay > 0.6);
+        if replay.is_some() {
+            self.replayed += 1;
+            self.last_replay = now;
+        }
+        // Clicking a sounded-out object out of turn would break the sequence.
+        let pending = self.replayed < self.sequence.len();
+        let click = click.filter(|id| !(pending && self.sequence.contains(id)));
         let leash_click =
             leash_click.filter(|id| self.clicks.get(id).is_none_or(|(at, _)| now - at > 1.5));
-        if let Some(id) = leash_click.or(click.filter(|_| !hold_lock)) {
+        if let Some(id) = replay.or(leash_click).or(click.filter(|_| !hold_lock)) {
             actions.push(Action::Click(id));
         }
         if stroke {
