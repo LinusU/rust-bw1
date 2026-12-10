@@ -1220,8 +1220,13 @@ fn sync_objects(
             Look::Creature(_) => CREATURE_SIZE,
             _ => 1.0,
         };
+        // A creature's mesh looks the other way from the rest.
+        let front = match look {
+            Look::Creature(_) => std::f32::consts::PI,
+            _ => 0.0,
+        };
         let base = Transform::from_translation(world_position(object.position.to_array()))
-            .with_rotation(Quat::from_rotation_y(-object.angle))
+            .with_rotation(Quat::from_rotation_y(front - object.angle))
             .with_scale(Vec3::splat(object.scale * size));
         let Some(entity) = library.spawn(look, base, &mut commands, &mut assets) else {
             // Remember that it has no body, so it is not tried again.
