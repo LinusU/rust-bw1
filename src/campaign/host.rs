@@ -1065,7 +1065,7 @@ impl CampaignHost {
             "OBJECT_INFO_BITS" => float(world.info_bits(a[0].object())),
             "INSIDE_TEMPLE" => boolean(world.inside_temple.is_some()),
             "GET_TOTAL_EVENTS" => float(world.events.get(&a[0].int()).copied().unwrap_or(0.0)),
-            "GET_ACTION_COUNT" => float(0.0),
+            "GET_ACTION_COUNT" => float(world.action_count(a[1].object(), a[0].int()) as f32),
             "GET_DEAD_LIVING" => object(0),
             "SEX_IS_MALE" => boolean(true),
             "CREATE_RANDOM_VILLAGER_OF_TRIBE" => {

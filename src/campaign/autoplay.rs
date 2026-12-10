@@ -156,6 +156,22 @@ impl Autoplayer {
                     "GET_INTERACTION_MAGNITUDE" if world.hand.locked == Some(args[0].object()) => {
                         stroke = true;
                     }
+                    // A script waiting for the hand to hold something: when
+                    // the creature is about, bring it food.
+                    "GET_OBJECT_HELD" if args.is_empty() && world.hand.held.is_none() => {
+                        if let Some(creature) = world.creature
+                            && let Some(food) = world
+                                .objects
+                                .values()
+                                .filter(|o| o.alive && o.pickupable && o.kind.is_edible())
+                                .filter(|o| o.motion.is_none() || o.kind == ObjectType::Animal)
+                                .map(|o| (o.position.distance(world.position(creature)), o.id))
+                                .filter(|(distance, _)| *distance < 400.0)
+                                .min_by(|a, b| a.0.total_cmp(&b.0))
+                        {
+                            pick_ups.push(food.1);
+                        }
+                    }
                     // A puzzle object that reports what rests on it.
                     "OBJECT_INFO_BITS" if held.is_some() => {
                         let at = world.position(args[0].object());

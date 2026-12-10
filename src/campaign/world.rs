@@ -68,6 +68,17 @@ pub enum ObjectType {
 }
 
 impl ObjectType {
+    /// Whether a creature eats this when it is given it.
+    pub fn is_edible(self) -> bool {
+        matches!(
+            self,
+            ObjectType::Animal
+                | ObjectType::Villager
+                | ObjectType::VillagerChild
+                | ObjectType::Bird
+        )
+    }
+
     pub fn from_script(value: i32) -> Self {
         if (0..=49).contains(&value) {
             // SAFETY: the enum is `repr(u32)` with contiguous values 0..=49.
@@ -373,6 +384,8 @@ pub struct World {
     pub creature: Option<u32>,
     /// When the current hand demonstration ends.
     pub hand_demo_until: f64,
+    /// How often each object has done each creature action.
+    pub actions: BTreeMap<(u32, i32), u32>,
     /// Kinds of gate stone each plinth has received.
     pub plinths: BTreeMap<u32, std::collections::BTreeSet<i32>>,
     /// The movie the game is showing and when it started.
@@ -391,6 +404,16 @@ pub const PLAYER: usize = 1;
 pub const IMPRESS_RADIUS: f32 = 160.0;
 /// The belief a town needs in a player before it worships them.
 pub const CONVERSION_BELIEF: f32 = 100.0;
+
+/// How close to the creature food has to be put down for it to eat.
+pub const FEEDING_DISTANCE: f32 = 20.0;
+/// The property scripts read as a creature's energy.
+pub const ENERGY: i32 = 28;
+
+/// Creature actions that scripts count.
+pub mod action {
+    pub const EAT: i32 = 11;
+}
 
 /// Property slot holding how the creature was last stroked (positive) or
 /// slapped (negative).
@@ -461,6 +484,7 @@ impl World {
             creature: None,
             hand_demo_until: 0.0,
             plinths: BTreeMap::new(),
+            actions: BTreeMap::new(),
             movie: None,
             inside_temple: None,
             events: Default::default(),
@@ -693,6 +717,33 @@ impl World {
             object.position = at;
         }
         self.hand.dropped = Some(id);
+        self.feed_creature(id);
+    }
+
+    /// The player's creature eats food put down right in front of it.
+    fn feed_creature(&mut self, food: u32) {
+        let Some(creature) = self.creature.filter(|id| self.get(*id).is_some()) else {
+            return;
+        };
+        let near = self.position(food).distance(self.position(creature)) < FEEDING_DISTANCE;
+        let edible = self.get(food).is_some_and(|o| o.kind.is_edible());
+        if !(near && edible) {
+            return;
+        }
+        if let Some(object) = self.get_mut(food) {
+            object.alive = false;
+        }
+        *self.actions.entry((creature, action::EAT)).or_default() += 1;
+        if let Some(creature) = self.get_mut(creature) {
+            let energy = creature.properties.entry(ENERGY).or_insert(0.5);
+            *energy = (*energy + 0.2).min(1.0);
+        }
+        self.say(format!("creature eats {food}"));
+    }
+
+    /// How often `object` has done `action`.
+    pub fn action_count(&self, object: u32, action: i32) -> u32 {
+        self.actions.get(&(object, action)).copied().unwrap_or(0)
     }
 
     /// The player throws what the hand holds.
