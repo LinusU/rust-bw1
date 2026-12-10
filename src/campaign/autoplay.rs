@@ -181,6 +181,17 @@ impl Autoplayer {
             .filter_map(|task| Some((primary.contains(task), host.polls.get(task)?)))
             .flat_map(|(primary, polls)| polls.iter().map(move |call| (primary, call)));
         let mut primary_clicks: Vec<u32> = Vec::new();
+        // Everything the focus tasks asked about this tick.
+        let watched_objects: Vec<u32> = focus
+            .iter()
+            .filter_map(|task| host.polls.get(task))
+            .flatten()
+            .flat_map(|(_, args)| args.iter())
+            .filter_map(|value| match value {
+                crate::lhvm::Value::Object(id) => Some(*id),
+                _ => None,
+            })
+            .collect();
         {
             let mut last_position: Option<u32> = None;
             for (from_primary, (index, args)) in calls {
@@ -289,8 +300,34 @@ impl Autoplayer {
                     }
                     // A script waiting for the hand to hold something: when
                     // the creature is about, bring it food.
+                    // The storyline wants a miracle in hand: put down
+                    // whatever else the hand carries.
+                    "GET_OBJECT_HELD"
+                        if args.is_empty()
+                            && from_primary
+                            && world.hand.held.is_some_and(|held| {
+                                world
+                                    .get(held)
+                                    .is_some_and(|o| o.kind != ObjectType::OneShotSpell)
+                            })
+                            && watched_objects.iter().any(|id| {
+                                world.get(*id).is_some_and(|o| {
+                                    o.pickupable && o.kind == ObjectType::OneShotSpell
+                                })
+                            }) =>
+                    {
+                        actions.push(Action::Drop(world.hand.position));
+                    }
                     "GET_OBJECT_HELD" if args.is_empty() && world.hand.held.is_none() => {
-                        if let Some(creature) = world.creature
+                        // A miracle a script watches comes first.
+                        let miracle = watched_objects.iter().copied().find(|id| {
+                            world
+                                .get(*id)
+                                .is_some_and(|o| o.pickupable && o.kind == ObjectType::OneShotSpell)
+                        });
+                        if let Some(miracle) = miracle {
+                            pick_ups.push(miracle);
+                        } else if let Some(creature) = world.creature
                             && let Some(food) = world
                                 .objects
                                 .values()
@@ -313,6 +350,17 @@ impl Autoplayer {
                                 .held
                                 .and_then(|id| world.get(id))
                                 .is_some_and(|o| o.kind.is_edible()) =>
+                    {
+                        carry.push(world.position(args[1].object()));
+                    }
+                    // A script checking what a store holds: cast the
+                    // miracle in hand on it.
+                    "GET_RESOURCE"
+                        if world
+                            .hand
+                            .held
+                            .and_then(|id| world.get(id))
+                            .is_some_and(|o| o.kind == ObjectType::OneShotSpell) =>
                     {
                         carry.push(world.position(args[1].object()));
                     }
@@ -576,6 +624,24 @@ impl Autoplayer {
             .min_by_key(|id| tries(*id))
         {
             actions.push(Action::PickUp(id));
+        }
+        // A food miracle in hand with nowhere else to go feeds the nearest
+        // village store.
+        if carry.is_empty()
+            && let Some(spell) = world.hand.held.and_then(|id| world.get(id))
+            && spell.kind == ObjectType::OneShotSpell
+            && spell.subtype == super::world::miracle::FOOD
+            && let Some(store) = world
+                .objects
+                .values()
+                .filter(|o| o.alive && o.is_store())
+                .min_by(|a, b| {
+                    a.position
+                        .distance(hand)
+                        .total_cmp(&b.position.distance(hand))
+                })
+        {
+            carry.push(store.position);
         }
         // Take the held object somewhere it has not been taken yet.
         let mut targets: Vec<Vec3> = receptacle
