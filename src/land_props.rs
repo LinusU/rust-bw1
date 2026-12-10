@@ -977,7 +977,11 @@ fn parse_mesh(bytes: &[u8], finished: bool, animated: bool) -> io::Result<Model>
                     }
                     joints.extend(std::iter::repeat_n([joint, 0, 0, 0], count));
                 }
-                if joints.len() != vertex_count || word(primitive, 40)? != 0 {
+                // Blends pair vertices across a joint to smooth it as it
+                // bends. A mesh kept in its bind pose does not need them.
+                if joints.len() != vertex_count
+                    || (word(primitive, 40)? != 0 && bind_pose.is_none())
+                {
                     return Err(invalid("unsupported L3D vertex weighting"));
                 }
                 if let Some(bind_pose) = &bind_pose {
