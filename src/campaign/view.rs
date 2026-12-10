@@ -42,6 +42,11 @@ struct Game {
     shown_land: String,
     install: PathBuf,
     paused: bool,
+    /// Where Cmd+S saves and Cmd+O loads.
+    quicksave: Option<PathBuf>,
+    /// A message for the status line, and until when it shows in real
+    /// seconds.
+    notice: Option<(String, f64)>,
 }
 
 /// Something that belongs to the current land and goes when it changes.
@@ -158,6 +163,8 @@ pub fn run(
             shown_land: String::new(),
             install,
             paused: capture_mode,
+            quicksave: super::save::quicksave_path(),
+            notice: None,
         })
         .init_resource::<Visuals>()
         .add_plugins((
@@ -173,6 +180,7 @@ pub fn run(
                 link_props,
                 player_camera,
                 player_hand,
+                save_and_load,
                 advance_scripts,
                 sync_objects,
                 sync_camera,
@@ -500,7 +508,12 @@ fn player_camera(
         return;
     }
     let dt = time.delta_secs();
+    // Keys held with Cmd or Ctrl are shortcuts, such as Cmd+S to save.
+    let shortcut = command_held(&keys);
     let axis = |positive, negative| {
+        if shortcut {
+            return 0.0;
+        }
         i8::from(keys.pressed(positive)) as f32 - i8::from(keys.pressed(negative)) as f32
     };
     let mut rotate = axis(KeyCode::KeyQ, KeyCode::KeyE) * 70.0 * dt;
@@ -705,9 +718,11 @@ fn player_hand(
     if keys.just_pressed(KeyCode::KeyP) {
         game.paused = !game.paused;
     }
+    let shortcut = command_held(&keys);
     let world = &mut game.campaign.host.world;
     world.input.keys = keys
         .get_pressed()
+        .filter(|_| !shortcut)
         .filter_map(|key| scan_code(*key))
         .collect();
     if keys.just_pressed(KeyCode::Space) || keys.just_pressed(KeyCode::Enter) {
@@ -868,6 +883,55 @@ fn capture_frame(mut commands: Commands, capture: Option<ResMut<Capture>>) {
                 }
             },
         );
+}
+
+/// Whether the platform's shortcut key is down: Cmd on macOS, Ctrl elsewhere.
+fn command_held(keys: &ButtonInput<KeyCode>) -> bool {
+    if cfg!(target_os = "macos") {
+        keys.any_pressed([KeyCode::SuperLeft, KeyCode::SuperRight])
+    } else {
+        keys.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight])
+    }
+}
+
+/// Cmd+S saves the game and Cmd+O carries on from the last save (Ctrl on
+/// other platforms).
+fn save_and_load(mut game: ResMut<Game>, mut keys: ResMut<ButtonInput<KeyCode>>, time: Res<Time>) {
+    let command = command_held(&keys);
+    let saving = command && keys.just_pressed(KeyCode::KeyS);
+    let loading = command && keys.just_pressed(KeyCode::KeyO);
+    if !saving && !loading {
+        return;
+    }
+    // macOS sends no key-up for a key let go while Cmd is down, so S would
+    // otherwise stay held and keep the camera panning.
+    keys.release(KeyCode::KeyS);
+    keys.release(KeyCode::KeyO);
+    let Some(path) = game.quicksave.clone() else {
+        game.notice = Some((
+            "Nowhere to save: HOME is not set".into(),
+            time.elapsed_secs_f64() + 4.0,
+        ));
+        return;
+    };
+    let message = if saving {
+        match game.campaign.save(&path) {
+            Ok(()) => format!("Saved to {}", path.display()),
+            Err(error) => format!("Could not save to {}: {error}", path.display()),
+        }
+    } else {
+        match Campaign::load(&game.install, &path) {
+            Ok(campaign) => {
+                game.campaign = campaign;
+                // Rebuild the land and its props from the loaded world.
+                game.shown_land.clear();
+                format!("Loaded {}", path.display())
+            }
+            Err(error) => format!("Could not load {}: {error}", path.display()),
+        }
+    };
+    eprintln!("{message}");
+    game.notice = Some((message, time.elapsed_secs_f64() + 4.0));
 }
 
 fn advance_scripts(mut game: ResMut<Game>, time: Res<Time>) {
@@ -1078,9 +1142,17 @@ fn draw_captions(
     *shown = texts;
 }
 
+/// The shortcut key's name in on-screen help.
+const SHORTCUT: &str = if cfg!(target_os = "macos") {
+    "Cmd"
+} else {
+    "Ctrl"
+};
+
 #[allow(clippy::type_complexity)]
 fn draw_ui(
     game: Res<Game>,
+    time: Res<Time>,
     mut dialogue: Single<
         &mut Visibility,
         (
@@ -1160,8 +1232,13 @@ fn draw_ui(
                 .map(|entry| display_text(&entry.text))
         })
         .collect();
+    let notice = game
+        .notice
+        .as_ref()
+        .filter(|(_, until)| time.elapsed_secs_f64() < *until)
+        .map_or(String::new(), |(message, _)| format!("   {message}"));
     status.0 = format!(
-        "{}   {}{}\nWASD pan | Q/E or right drag rotate | R/F tilt | wheel zoom | click act | Shift+click look | T throw | L leash | Space next line | P pause",
+        "{}   {}{}{notice}\nWASD pan | Q/E or right drag rotate | R/F tilt | wheel zoom | click act | Shift+click look | T throw | L leash | Space next line | P pause | {SHORTCUT}+S save | {SHORTCUT}+O load",
         world.land_name,
         if challenges.is_empty() {
             String::new()
