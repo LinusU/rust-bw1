@@ -8,6 +8,7 @@ use bevy::{
     asset::RenderAssetUsages,
     mesh::{Indices, PrimitiveTopology},
     prelude::*,
+    render::render_resource::{Extent3d, TextureDimension, TextureFormat},
 };
 
 use super::{invalid, read_rgba4444, section, word};
@@ -109,6 +110,56 @@ struct Painted {
 pub struct Footprint(Arc<Painted>, f32);
 
 impl Footprint {
+    /// A soft round shadow, reaching `radius` from its owner's middle.
+    pub fn shadow(
+        radius: f32,
+        images: &mut Assets<Image>,
+        materials: &mut Assets<StandardMaterial>,
+    ) -> Self {
+        const SIDE: u32 = 32;
+        const DARKEST: f32 = 190.0;
+        let pixels = (0..SIDE * SIDE)
+            .flat_map(|i| {
+                let at = Vec2::new((i % SIDE) as f32, (i / SIDE) as f32);
+                let from_middle = (at + 0.5).distance(Vec2::splat(SIDE as f32 / 2.0));
+                // Dark well out from the middle, then softly to nothing.
+                let shade = ((1.0 - from_middle * 2.0 / SIDE as f32) * 2.0).clamp(0.0, 1.0);
+                [0, 0, 0, (shade * DARKEST) as u8]
+            })
+            .collect();
+        let image = Image::new(
+            Extent3d {
+                width: SIDE,
+                height: SIDE,
+                depth_or_array_layers: 1,
+            },
+            TextureDimension::D2,
+            pixels,
+            TextureFormat::Rgba8UnormSrgb,
+            RenderAssetUsages::default(),
+        );
+        let corner = |x: f32, z: f32| (Vec2::new(x, z) * radius, Vec2::new(x + 1.0, z + 1.0) / 2.0);
+        let [a, b, c, d] = [
+            corner(-1.0, -1.0),
+            corner(1.0, -1.0),
+            corner(1.0, 1.0),
+            corner(-1.0, 1.0),
+        ];
+        let painted = Painted {
+            material: materials.add(StandardMaterial {
+                base_color_texture: Some(images.add(image)),
+                alpha_mode: AlphaMode::Blend,
+                unlit: true,
+                cull_mode: None,
+                double_sided: true,
+                depth_bias: 4.0,
+                ..default()
+            }),
+            triangles: vec![[a, b, c], [a, c, d]],
+        };
+        Self(Arc::new(painted), 1.0)
+    }
+
     /// The same footprint drawn `scale` times as large.
     pub fn scaled(&self, scale: f32) -> Self {
         Self(self.0.clone(), self.1 * scale)

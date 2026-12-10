@@ -114,7 +114,11 @@ pub struct ModelLibrary {
     animal_clips: animals::AnimalAnimations,
     loaded: HashMap<Look, Option<Loaded>>,
     identity_binds: BTreeMap<usize, Handle<SkinnedMeshInverseBindposes>>,
+    creature_shadow: Option<Footprint>,
 }
+
+/// How far a creature's shadow reaches from its middle, in its model's units.
+const CREATURE_SHADOW: f32 = 44.0;
 
 impl ModelLibrary {
     pub fn read(install: &Path) -> io::Result<Self> {
@@ -135,6 +139,7 @@ impl ModelLibrary {
             animal_clips: animals::AnimalAnimations::read(install)?,
             loaded: HashMap::new(),
             identity_binds: BTreeMap::new(),
+            creature_shadow: None,
         })
     }
 
@@ -192,13 +197,18 @@ impl ModelLibrary {
             ));
         }
         if let Some((clips, own)) = &loaded.creature {
-            return Some(creatures::spawn(
+            let creature = creatures::spawn(
                 commands,
                 transform,
                 clips.clone(),
                 (rig, &loaded.parts),
                 own.clone().unwrap_or(binds),
-            ));
+            );
+            let shadow = self.creature_shadow.get_or_insert_with(|| {
+                Footprint::shadow(CREATURE_SHADOW, assets.images, assets.materials)
+            });
+            commands.entity(creature).insert(shadow.clone());
+            return Some(creature);
         }
         Some(match loaded.walk {
             Some(walk) => villagers::spawn(
