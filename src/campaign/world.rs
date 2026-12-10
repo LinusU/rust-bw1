@@ -371,6 +371,8 @@ pub struct World {
     pub creature: Option<u32>,
     /// When the current hand demonstration ends.
     pub hand_demo_until: f64,
+    /// The movie the game is showing and when it started.
+    pub movie: Option<(i32, f64)>,
     /// When the player went into their temple, if they are inside.
     pub inside_temple: Option<f64>,
     /// Running totals of player camera input, read with `GET_TOTAL_EVENTS`.
@@ -378,6 +380,9 @@ pub struct World {
     pub log: Vec<String>,
     pub verbose: bool,
 }
+
+/// How long the stand-in for a movie stays on screen.
+pub const MOVIE_SECONDS: f64 = 4.0;
 
 /// Event numbers scripts pass to `GET_TOTAL_EVENTS`.
 pub mod event {
@@ -433,6 +438,7 @@ impl World {
             interaction: 0,
             creature: None,
             hand_demo_until: 0.0,
+            movie: None,
             inside_temple: None,
             events: Default::default(),
             log: Vec::new(),
@@ -815,6 +821,12 @@ impl World {
             && let Some(object) = self.objects.get_mut(&id)
         {
             object.position = self.hand.position + Vec3::Y * 4.0;
+        }
+        if self
+            .movie
+            .is_some_and(|(_, started)| now - started > MOVIE_SECONDS)
+        {
+            self.movie = None;
         }
         self.screen_texts
             .retain(|text| text.permanent || now - text.started < text.duration as f64);

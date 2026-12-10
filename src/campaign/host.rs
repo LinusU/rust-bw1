@@ -1125,8 +1125,18 @@ impl CampaignHost {
                 world.hand_demo_until = now + 3.0;
                 vec![]
             }
-            "PLAY_GESTURE" | "PLAY_JC_SPECIAL" | "THING_JC_SPECIAL" | "SET_AVI_SEQUENCE"
-            | "START_IMMERSION" | "STOP_IMMERSION" => vec![],
+            // The game plays a movie and comes back to the land afterwards,
+            // whatever the fade was.
+            "SET_AVI_SEQUENCE" => {
+                if a[0].truthy() {
+                    world.movie = Some((a[1].int(), now));
+                    world.fade = Fade::default();
+                    world.say(format!("movie {}", a[1].int()));
+                }
+                vec![]
+            }
+            "PLAY_GESTURE" | "PLAY_JC_SPECIAL" | "THING_JC_SPECIAL" | "START_IMMERSION"
+            | "STOP_IMMERSION" => vec![],
             "IMMERSION_EXISTS" => boolean(false),
 
             // Timekeeping and randomness.
