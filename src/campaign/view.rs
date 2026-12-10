@@ -23,7 +23,7 @@ use super::{
     world::{FIGHT_HEALTH, INTERACTION, ObjectType, World as ScriptWorld, fight},
 };
 use crate::{
-    land_environment::{LandEnvironmentPlugin, LandSurface, SceneClock},
+    land_environment::{LandEnvironmentPlugin, LandSurface, SceneClock, Sky},
     land_props::{
         AnimalAnimationPlugin, CreatureActivity, CreatureAnimationPlugin, FootprintPlugin, Ground,
         LandProps, Look, ModelAssets, ModelLibrary, PropOrigin, VillagerAnimationPlugin,
@@ -168,6 +168,12 @@ pub fn run(
         }));
     }
     let effects = effect_view::EffectView::new(&install);
+    match Sky::read(&install) {
+        Ok(sky) => {
+            app.insert_resource(sky);
+        }
+        Err(error) => eprintln!("Sky unavailable: {error}"),
+    }
     app.insert_resource(SceneClock::interactive())
         .insert_resource(effects)
         .insert_resource(VillagerPlayback::interactive())

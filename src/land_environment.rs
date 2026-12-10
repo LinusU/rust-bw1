@@ -1,9 +1,14 @@
+use std::{fs, io, path::Path};
+
 use bevy::{
-    asset::embedded_asset,
-    light::CascadeShadowConfigBuilder,
+    asset::{RenderAssetUsages, embedded_asset},
+    camera::visibility::NoFrustumCulling,
+    image::ImageSampler,
+    light::{CascadeShadowConfigBuilder, NotShadowCaster},
+    mesh::{Indices, PrimitiveTopology},
     pbr::{ExtendedMaterial, MaterialExtension, MaterialPlugin},
     prelude::*,
-    render::render_resource::AsBindGroup,
+    render::render_resource::{AsBindGroup, Extent3d, TextureDimension, TextureFormat},
     shader::ShaderRef,
 };
 
@@ -61,7 +66,16 @@ impl Plugin for LandEnvironmentPlugin {
                     .build(),
                 ));
             })
-            .add_systems(Update, (update_clock, update_lighting).chain());
+            .add_systems(
+                Update,
+                (update_clock, update_lighting, spawn_sky, paint_sky)
+                    .chain()
+                    .run_if(resource_exists::<SceneClock>),
+            )
+            .add_systems(
+                PostUpdate,
+                follow_camera.before(TransformSystems::Propagate),
+            );
     }
 }
 
@@ -177,5 +191,210 @@ fn update_lighting(
     );
     for (_, material) in surfaces.iter_mut() {
         material.extension = WaterSurface::new(material.extension.water.y > 0.5, &clock);
+    }
+}
+
+/// The sky's radius: beyond the land, within the camera's far plane.
+const SKY_RADIUS: f32 = 9_000.0;
+/// How finely the sky's blend between times of day follows the clock.
+const SKY_STEPS: f32 = 64.0;
+/// How fast the clouds drift round, in radians per second.
+const SKY_TURN: f32 = 0.002;
+
+/// The original sky: a dome and its textures for day, dusk and night, from
+/// `Data/WeatherSystem`.
+#[derive(Resource)]
+pub struct Sky {
+    dome: Mesh,
+    /// Day, dusk and night, as RGB.
+    times: [Vec<[f32; 3]>; 3],
+    side: u32,
+}
+
+impl Sky {
+    pub fn read(install: &Path) -> io::Result<Self> {
+        let folder = install.join("Data/WeatherSystem");
+        let load = |name: &str| -> io::Result<Vec<[f32; 3]>> {
+            let bytes = fs::read(folder.join(name))?;
+            // A short header, then 5:5:5 pixels.
+            let pixels = bytes.get(16..).unwrap_or_default();
+            Ok(pixels
+                .chunks_exact(2)
+                .map(|pair| {
+                    let pixel = u16::from_le_bytes([pair[0], pair[1]]);
+                    [10, 5, 0].map(|shift| f32::from(pixel >> shift & 31) * 255.0 / 31.0)
+                })
+                .collect())
+        };
+        let times = [
+            load("Sky_Ntrl_Day.555")?,
+            load("Sky_Ntrl_Dusk.555")?,
+            load("Sky_Ntrl_Night.555")?,
+        ];
+        let side = times[0].len().isqrt();
+        if side == 0 || times.iter().any(|t| t.len() != side * side) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "sky textures are not square and alike",
+            ));
+        }
+        Ok(Self {
+            dome: read_dome(&fs::read(folder.join("sky.l3d"))?)
+                .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "invalid sky model"))?,
+            times,
+            side: side as u32,
+        })
+    }
+
+    /// The sky with `weights` of day, dusk and night.
+    fn image(&self, weights: [f32; 3]) -> Image {
+        let mut pixels = Vec::with_capacity(self.times[0].len() * 4);
+        let [day, dusk, night] = &self.times;
+        for ((day, dusk), night) in day.iter().zip(dusk).zip(night) {
+            for c in 0..3 {
+                let mixed = day[c] * weights[0] + dusk[c] * weights[1] + night[c] * weights[2];
+                pixels.push(mixed.round().min(255.0) as u8);
+            }
+            pixels.push(255);
+        }
+        let mut image = Image::new(
+            Extent3d {
+                width: self.side,
+                height: self.side,
+                depth_or_array_layers: 1,
+            },
+            TextureDimension::D2,
+            pixels,
+            TextureFormat::Rgba8UnormSrgb,
+            RenderAssetUsages::default(),
+        );
+        image.sampler = ImageSampler::linear();
+        image
+    }
+}
+
+/// The mesh of the sky's L3D model, which is a single textured primitive.
+fn read_dome(bytes: &[u8]) -> Option<Mesh> {
+    let word = |at: usize| -> Option<usize> {
+        Some(u32::from_le_bytes(bytes.get(at..at + 4)?.try_into().ok()?) as usize)
+    };
+    let submesh = word(word(16)?)?;
+    let primitive = word(word(submesh + 8)?)?;
+    let (count, start) = (word(primitive + 16)?, word(primitive + 20)?);
+    let (faces, first) = (word(primitive + 24)?, word(primitive + 28)?);
+    let mut positions = Vec::new();
+    let mut uvs = Vec::new();
+    for vertex in bytes.get(start..start + count * 32)?.chunks_exact(32) {
+        let read = |at: usize| f32::from_le_bytes(vertex[at..at + 4].try_into().unwrap());
+        let place = Vec3::new(read(0), read(4), -read(8));
+        positions.push(place.to_array());
+        uvs.push([read(12), read(16)]);
+    }
+    let radius = positions
+        .iter()
+        .map(|p| Vec3::from_array(*p).length())
+        .fold(1.0, f32::max);
+    for place in &mut positions {
+        *place = place.map(|v| v * SKY_RADIUS / radius);
+    }
+    let indices: Vec<u16> = bytes
+        .get(first..first + faces * 6)?
+        .chunks_exact(2)
+        .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
+        .collect();
+    if indices.iter().any(|&i| usize::from(i) >= positions.len()) {
+        return None;
+    }
+    let normals = vec![[0.0, 1.0, 0.0]; positions.len()];
+    Some(
+        Mesh::new(
+            PrimitiveTopology::TriangleList,
+            RenderAssetUsages::RENDER_WORLD,
+        )
+        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uvs)
+        .with_inserted_indices(Indices::U16(indices)),
+    )
+}
+
+#[derive(Component)]
+struct SkyDome {
+    texture: Handle<Image>,
+    painted: [f32; 3],
+}
+
+fn spawn_sky(
+    mut commands: Commands,
+    sky: Option<Res<Sky>>,
+    domes: Query<(), With<SkyDome>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut images: ResMut<Assets<Image>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+) {
+    let Some(sky) = sky else {
+        return;
+    };
+    if !domes.is_empty() {
+        return;
+    }
+    let weights = [1.0, 0.0, 0.0];
+    let texture = images.add(sky.image(weights));
+    commands.spawn((
+        Mesh3d(meshes.add(sky.dome.clone())),
+        MeshMaterial3d(materials.add(StandardMaterial {
+            base_color_texture: Some(texture.clone()),
+            unlit: true,
+            cull_mode: None,
+            fog_enabled: false,
+            ..default()
+        })),
+        SkyDome {
+            texture,
+            painted: weights,
+        },
+        NotShadowCaster,
+        NoFrustumCulling,
+    ));
+}
+
+/// Blends the sky for the time of day.
+fn paint_sky(
+    clock: Res<SceneClock>,
+    sky: Option<Res<Sky>>,
+    mut domes: Query<(&mut SkyDome, &MeshMaterial3d<StandardMaterial>)>,
+    mut images: ResMut<Assets<Image>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+) {
+    let Some(sky) = sky else {
+        return;
+    };
+    let light = clock.lighting();
+    let step = |value: f32| (value * SKY_STEPS).round() / SKY_STEPS;
+    let dusk = step(light.twilight);
+    let day = step(light.daylight * (1.0 - dusk));
+    let weights = [day, dusk, (1.0 - day - dusk).max(0.0)];
+    for (mut dome, material) in &mut domes {
+        if dome.painted == weights {
+            continue;
+        }
+        dome.painted = weights;
+        let _ = images.insert(dome.texture.id(), sky.image(weights));
+        // Touch the material so that it takes up the new texture.
+        let _ = materials.get_mut(&material.0);
+    }
+}
+
+fn follow_camera(
+    clock: Option<Res<SceneClock>>,
+    camera: Query<&Transform, (With<Camera3d>, Without<SkyDome>)>,
+    mut domes: Query<&mut Transform, With<SkyDome>>,
+) {
+    let (Some(clock), Ok(camera)) = (clock, camera.single()) else {
+        return;
+    };
+    for mut dome in &mut domes {
+        dome.translation = camera.translation;
+        dome.rotation = Quat::from_rotation_y(clock.wave_seconds * SKY_TURN);
     }
 }

@@ -33,7 +33,7 @@ use serde::Deserialize;
 
 use crate::{
     land_animals::LandAnimalsPlugin,
-    land_environment::{LandEnvironmentPlugin, LandSurface, SceneClock, WaterSurface},
+    land_environment::{LandEnvironmentPlugin, LandSurface, SceneClock, Sky, WaterSurface},
     land_physics::{LandPhysicsPlugin, TerrainColliderBuilder, TerrainGround, ThrowControlsPlugin},
     land_props::{
         AnimalAnimationPlugin, AnimationMode, FootprintPlugin, Ground, LandProps,
@@ -198,6 +198,12 @@ pub fn run(
         capture.is_none(),
     )?;
     let mut app = App::new();
+    match Sky::read(&install) {
+        Ok(sky) => {
+            app.insert_resource(sky);
+        }
+        Err(error) => eprintln!("Sky unavailable: {error}"),
+    }
     if let Some((capture, clock, villagers)) = capture {
         app.add_plugins(
             DefaultPlugins
