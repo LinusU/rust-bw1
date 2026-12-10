@@ -29,8 +29,10 @@ pub const FIGHT: i32 = 21;
 pub const PULL_UP: i32 = 56;
 /// The creature action that throws one object at another.
 pub const THROW: i32 = 15;
-/// Turns to look at something, such as a marker far off, without going there.
-pub const LOOK_AT: i32 = 189;
+/// The actions that only turn the creature towards their target, which may be
+/// a marker far off: pointing at it, looking at the camera or the object, and
+/// looking without coming closer.
+const TURNS_ONLY: [i32; 5] = [82, 163, 168, 188, 189];
 
 fn vec3(args: &[Value], at: usize) -> Vec3 {
     Vec3::new(args[at].float(), args[at + 1].float(), args[at + 2].float())
@@ -139,7 +141,8 @@ pub fn call(
                 world.throw_at(target, world.position(creature) + Vec3::Y * 6.0, with);
             }
             let at = world.position(target);
-            if action == LOOK_AT
+            let turns = TURNS_ONLY.contains(&action);
+            if turns
                 && target != 0
                 && let Some(object) = world.get_mut(creature)
             {
@@ -147,7 +150,7 @@ pub fn call(
                 object.angle = offset.x.atan2(offset.z);
                 object.motion = None;
             }
-            if action != THROW && action != LOOK_AT && target != 0 && target != creature {
+            if action != THROW && !turns && target != 0 && target != creature {
                 let speed = world.get(creature).map_or(14.0, |o| o.kind.speed());
                 if let Some(object) = world.get_mut(creature) {
                     object.motion = Some(Motion {
