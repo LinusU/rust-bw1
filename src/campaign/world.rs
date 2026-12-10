@@ -467,6 +467,10 @@ pub struct VisualEffect {
 
 /// How far one miracle moves the player's alignment.
 const MIRACLE_ALIGNMENT: f32 = 0.05;
+/// How far hurling a villager moves it, and how fast a throw must be to
+/// count as that rather than setting them down.
+const HURL_ALIGNMENT: f32 = -0.02;
+const HURL_SPEED: f32 = 30.0;
 /// How far a shield the player casts reaches.
 const SHIELD_RADIUS: f32 = 30.0;
 /// How high above the ground the hand casts a miracle from.
@@ -1036,9 +1040,14 @@ impl World {
             return;
         };
         let from = self.hand.position + Vec3::Y * 4.0;
+        let mut hurled = false;
         if let Some(object) = self.get_mut(id) {
             object.position = from;
             object.velocity = velocity;
+            hurled = object.kind == ObjectType::Villager && velocity.length() > HURL_SPEED;
+        }
+        if hurled {
+            self.alignment = (self.alignment + HURL_ALIGNMENT).clamp(-1.0, 1.0);
         }
     }
 
@@ -1736,6 +1745,21 @@ mod tests {
         }
         assert_eq!(world.objects[&town].player, PLAYER as i32);
         assert_eq!(world.objects[&house].player, PLAYER as i32);
+    }
+
+    #[test]
+    fn hurling_a_villager_is_cruel_but_setting_one_down_is_not() {
+        let mut world = World::new();
+        let villager = world.spawn(Spawn {
+            kind: ObjectType::Villager,
+            ..Spawn::default()
+        });
+        world.hand.held = Some(villager);
+        world.throw_held(Vec3::new(0.0, -10.0, 0.0));
+        assert_eq!(world.alignment, 0.0);
+        world.hand.held = Some(villager);
+        world.throw_held(Vec3::new(40.0, 20.0, 0.0));
+        assert_eq!(world.alignment, HURL_ALIGNMENT);
     }
 
     #[test]
