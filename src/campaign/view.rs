@@ -38,6 +38,7 @@ use crate::{
 mod advisor_view;
 mod effect_view;
 mod movie_view;
+mod temple_map;
 mod vortex_view;
 
 /// The running campaign, owned by the Bevy app.
@@ -236,6 +237,7 @@ pub fn run(
                 effect_view::tint_models,
                 vortex_view::draw_vortices,
                 grow_fields,
+                temple_map::show_temple_map,
                 draw_ui,
                 draw_subtitles,
                 draw_captions,

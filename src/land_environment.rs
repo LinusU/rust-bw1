@@ -37,6 +37,13 @@ impl WaterSurface {
     }
 }
 
+impl WaterSurface {
+    /// Draws a block's land alone, as a model of it does.
+    pub fn leave_out_water(&mut self) {
+        self.water.y = -1.0;
+    }
+}
+
 impl MaterialExtension for WaterSurface {
     fn fragment_shader() -> ShaderRef {
         "embedded://rust_bw1/land_surface.wesl".into()
@@ -191,7 +198,11 @@ fn update_lighting(
         0.16 + 0.67 * light.daylight,
     );
     for (_, material) in surfaces.iter_mut() {
+        let waterless = material.extension.water.y < 0.0;
         material.extension = WaterSurface::new(material.extension.water.y > 0.5, &clock);
+        if waterless {
+            material.extension.leave_out_water();
+        }
     }
 }
 
