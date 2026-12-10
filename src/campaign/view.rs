@@ -888,6 +888,10 @@ fn look(object: &super::world::Object) -> Option<Look> {
         ObjectType::Rock | ObjectType::MobileStatic => Look::MobileStatic(subtype?),
         ObjectType::Feature => Look::Feature(subtype?),
         ObjectType::Abode | ObjectType::Totem | ObjectType::SpellDispenser => Look::Abode(subtype?),
+        ObjectType::Tree => Look::Tree(subtype?),
+        ObjectType::Reward => Look::Reward,
+        ObjectType::Vortex => Look::Vortex,
+        ObjectType::Poo => Look::Named("MSH_O_CREATURE_TURD"),
         ObjectType::Highlight => Look::Scroll(
             object
                 .highlight

@@ -13,11 +13,11 @@ use std::{collections::BTreeMap, fs, io, path::Path};
 use avian3d::prelude::Collider;
 use bevy::{
     asset::RenderAssetUsages,
+    image::{ImageAddressMode, ImageSampler, ImageSamplerDescriptor},
     mesh::{
         Indices, PrimitiveTopology, VertexAttributeValues, skinning::SkinnedMeshInverseBindposes,
     },
     prelude::*,
-    image::{ImageAddressMode, ImageSampler, ImageSamplerDescriptor},
     render::render_resource::{Extent3d, TextureDimension, TextureFormat},
 };
 

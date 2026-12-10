@@ -10,8 +10,8 @@ use std::{
 use bevy::{mesh::skinning::SkinnedMeshInverseBindposes, prelude::*};
 
 use super::{
-    ABODE_TABLE, FEATURE_TABLE, MOBILE_STATIC_TABLE, MeshDirectory, Model, Pack, animals, invalid,
-    parse_mesh, read_rgba4444, read_texture, record_name, section,
+    ABODE_TABLE, FEATURE_TABLE, MOBILE_STATIC_TABLE, MeshDirectory, Model, Pack, TREE_TABLE,
+    animals, invalid, parse_mesh, read_rgba4444, read_texture, record_name, section,
     special_statics::unpack_model,
     villagers::{self, RenderPart, Rig, WalkClip},
     word,
@@ -66,6 +66,13 @@ pub enum Look {
     Abode(usize),
     /// A challenge scroll of the given highlight type.
     Scroll(i32),
+    Tree(usize),
+    /// A reward chest.
+    Reward,
+    /// A vortex to another land.
+    Vortex,
+    /// A mesh named in `Data/AllMeshes.h`.
+    Named(&'static str),
 }
 
 struct Loaded {
@@ -228,7 +235,7 @@ impl ModelLibrary {
 
     fn load(&self, look: Look, assets: &mut ModelAssets) -> io::Result<Loaded> {
         let standalone = |path: &str| -> io::Result<(Model, BTreeMap<u32, Image>)> {
-            let bytes = fs::read(self.install.join("Data/CreatureMesh").join(path))?;
+            let bytes = fs::read(self.install.join("Data").join(path))?;
             Ok((parse_mesh(&bytes, false, false)?, embedded_skins(&bytes)?))
         };
         let mut walk = None;
@@ -238,13 +245,22 @@ impl ModelLibrary {
                 let (_, file) = CREATURE_MESHES
                     .get(index)
                     .ok_or_else(|| invalid("unknown creature type"))?;
-                let (model, skins) = standalone(file)?;
+                let (model, skins) = standalone(&format!("CreatureMesh/{file}"))?;
                 return Ok(self.upload(model, &skins, assets, usize::MAX, None));
             }
-            Look::Hand => {
-                let (model, skins) = standalone("Hand_Boned_Base2.l3d")?;
+            Look::Hand | Look::Reward | Look::Vortex => {
+                let (model, skins) = standalone(match look {
+                    Look::Hand => "CreatureMesh/Hand_Boned_Base2.l3d",
+                    Look::Reward => "Misc/coffre.l3d",
+                    _ => "Spells/Meshes/Vortex.L3D",
+                })?;
                 return Ok(self.upload(model, &skins, assets, usize::MAX, None));
             }
+            Look::Tree(index) => word(TREE_TABLE.record(&self.info, index)?, TREE_TABLE.mesh)?,
+            Look::Named(name) => *self
+                .names
+                .get(name)
+                .ok_or_else(|| invalid(format!("Data/AllMeshes.h has no {name}")))?,
             Look::Villager(index, child) => {
                 if index >= VILLAGER_COUNT {
                     return Err(invalid("unknown villager type"));
