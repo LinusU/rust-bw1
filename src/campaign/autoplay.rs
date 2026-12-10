@@ -14,6 +14,9 @@ use super::{
 };
 use crate::lhvm::{NATIVES, vm::TaskId};
 
+/// How long the player keeps trying to win over a town a script looked at.
+const WATCH_MEMORY: f64 = 60.0;
+
 #[derive(Default)]
 pub struct Autoplayer {
     /// Seconds a line stays up before the player dismisses it.
@@ -26,6 +29,8 @@ pub struct Autoplayer {
     /// straight back up.
     put_down: Vec<(u32, f64)>,
     last_throw: f64,
+    /// Towns scripts watched, and when.
+    watched: std::collections::HashMap<u32, f64>,
     /// Where scripts measured the leashed creature against last tick.
     goals: Vec<Vec3>,
     /// When the player last put the leash on or took it off.
@@ -346,22 +351,28 @@ impl Autoplayer {
         if let Some(target) = untried.or(targets.first().copied()) {
             actions.push(Action::Drop(target));
         }
+        // Remember the towns scripts check the owner or the player's
+        // belief of: some only look every few seconds.
+        for (index, args) in host.polls.values().flatten() {
+            let town = match NATIVES[*index].name {
+                "GET_PROPERTY" if args[0].int() == property::PLAYER => args[1].object(),
+                "BELIEF_FOR_PLAYER" if args[1].int() == PLAYER as i32 => args[0].object(),
+                _ => continue,
+            };
+            self.watched.insert(town, now);
+        }
         if actions.is_empty() && fly.is_none() && targets.is_empty() && now - self.last_throw > 1.5
         {
             // With nothing else to do, win over towns the scripts watch the
             // owner or the player's belief of.
-            let watched = host
-                .polls
-                .values()
-                .flatten()
-                .filter_map(|(index, args)| match NATIVES[*index].name {
-                    "GET_PROPERTY" if args[0].int() == property::PLAYER => Some(args[1].object()),
-                    "BELIEF_FOR_PLAYER" if args[1].int() == PLAYER as i32 => Some(args[0].object()),
-                    _ => None,
-                })
+            let watched = self
+                .watched
+                .iter()
+                .filter(|(_, seen)| now - **seen < WATCH_MEMORY)
+                .map(|(town, _)| *town)
                 .filter(|id| {
                     world.get(*id).is_some_and(|town| {
-                        town.kind == ObjectType::Town && town.player != PLAYER as i32
+                        town.kind == ObjectType::Town && town.alive && town.player != PLAYER as i32
                     })
                 })
                 .min_by(|a, b| {
