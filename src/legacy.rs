@@ -165,6 +165,9 @@ pub struct Landscape {
     countries: Vec<Vec<Layers>>,
     materials: Vec<Vec<[f32; 3]>>,
     noise: Vec<u8>,
+    /// The relief that grains the ground, around a middle grey.
+    bump: Vec<u8>,
+    bump_mean: f32,
 }
 
 impl Landscape {
@@ -268,13 +271,17 @@ impl Landscape {
         }
         let mut noise = vec![0; MAP_BYTES];
         reader.read_exact(&mut noise)?;
-        reader.read_exact(&mut bytes[..MAP_BYTES])?; // Skip the separate bump map.
+        let mut bump = vec![0; MAP_BYTES];
+        reader.read_exact(&mut bump)?;
         Ok(Self {
             blocks,
             block_indices,
             countries,
             materials,
             noise,
+            bump_mean: (bump.iter().map(|&b| f32::from(b)).sum::<f32>() / MAP_BYTES as f32)
+                .max(1.0),
+            bump,
         })
     }
 
@@ -358,8 +365,11 @@ impl Landscape {
         let i = (z % TEXTURE_SIDE) * TEXTURE_SIDE + x % TEXTURE_SIDE;
         let first = self.materials[layers.first][i];
         let second = self.materials[layers.second][i];
+        // The map's own middle leaves the land as bright as it was.
+        let grain = f32::from(self.bump[i]) / self.bump_mean;
         std::array::from_fn(|channel| {
-            first[channel] + (second[channel] - first[channel]) * layers.blend
+            let color = first[channel] + (second[channel] - first[channel]) * layers.blend;
+            (color * grain).min(1.0)
         })
     }
 }
@@ -487,6 +497,8 @@ mod tests {
             countries: vec![],
             materials: vec![],
             noise: vec![],
+            bump: vec![128; MAP_BYTES],
+            bump_mean: 128.0,
         };
         assert_eq!(landscape.cell(&landscape.blocks[0], 15, 8).water(), 0.0);
         assert_eq!(landscape.cell(&landscape.blocks[0], 16, 8).water(), 1.0);
