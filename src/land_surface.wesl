@@ -47,13 +47,16 @@ fn water_color(world: vec3<f32>, to_camera: vec3<f32>) -> vec3<f32> {
         cross_wave * 0.09 + fine * 0.14 * detail,
     ));
     let fresnel = pow(1.0 - clamp(dot(to_camera, angle), 0.0, 1.0), 4.0);
-    let water = mix(vec3(0.011, 0.022, 0.037), vec3(0.026, 0.15, 0.21), daylight);
-    let sky = mix(vec3(0.022, 0.039, 0.075), vec3(0.11, 0.25, 0.35), daylight)
+    let water = mix(vec3(0.011, 0.022, 0.037), vec3(0.064, 0.255, 0.31), daylight);
+    let sky = mix(vec3(0.022, 0.039, 0.075), vec3(0.2, 0.39, 0.5), daylight)
         + vec3(0.16, 0.055, 0.021) * twilight;
     let highlight = pow(max(dot(reflect(-surface.sun.xyz, angle), to_camera), 0.0), 46.0)
         * max(surface.sun.w, 0.0);
     let variation = 1.0 + (swell * 0.06 + cross_wave * 0.09 + fine * 0.2) * detail;
-    return mix(water, sky, fresnel * 0.7) * variation
+    // Broad pale and dark patches, drifting slowly.
+    let patches = noise(position * 0.014 + vec2(seconds * 0.012, seconds * 0.007))
+        + noise(position * 0.047 - vec2(seconds * 0.02, 0.0)) * 0.5;
+    return mix(water, sky, fresnel * 0.7) * variation * (0.7 + patches * 0.4)
         + vec3(0.8, 0.77, 0.64) * highlight * 0.42;
 }
 
