@@ -537,6 +537,23 @@ fn player_camera(
     }
 }
 
+/// The hand over `at`, in game coordinates, reaching in from the camera at
+/// `eye` with its palm to the land. It keeps about the same size on screen.
+fn hand_pose(at: Vec3, eye: Vec3) -> Transform {
+    // The hand mesh is about 400 units across, fingers along +Y and palm
+    // along +Z.
+    const SCREEN_SHARE: f32 = 0.0008;
+    let at = world_position(at.to_array());
+    let ahead = (at - eye).with_y(0.0).normalize_or(Vec3::Z);
+    let palm = Vec3::NEG_Y;
+    let rotation = Quat::from_mat3(&Mat3::from_cols(ahead.cross(palm), ahead, palm));
+    let scale = eye.distance(at) * SCREEN_SHARE;
+    // Hover the palm a little above the land.
+    Transform::from_translation(at + Vec3::Y * (2.0 + scale * 60.0))
+        .with_rotation(rotation)
+        .with_scale(Vec3::splat(scale))
+}
+
 /// Where the ray under the cursor meets the land, in game coordinates.
 fn pick_ground(world: &ScriptWorld, ray: Ray3d) -> Option<Vec3> {
     let mut previous = ray.origin;
@@ -634,7 +651,7 @@ fn player_hand(
         .and_then(|ray| pick_ground(world, ray));
     if let Some(point) = ground {
         world.hand.position = point;
-        hand.0.translation = world_position(point.to_array()) + Vec3::Y * 1.5;
+        *hand.0 = hand_pose(point, camera_transform.translation());
         *hand.1 = Visibility::Visible;
     } else {
         *hand.1 = Visibility::Hidden;
