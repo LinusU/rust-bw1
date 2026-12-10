@@ -381,6 +381,13 @@ pub struct World {
     pub verbose: bool,
 }
 
+/// The human player's number.
+pub const PLAYER: usize = 1;
+/// How far from a town an act can impress it.
+pub const IMPRESS_RADIUS: f32 = 160.0;
+/// The belief a town needs in a player before it worships them.
+pub const CONVERSION_BELIEF: f32 = 100.0;
+
 /// How long the stand-in for a movie stays on screen.
 pub const MOVIE_SECONDS: f64 = 4.0;
 
@@ -467,7 +474,13 @@ impl World {
             let kind = spawn.kind;
             let id = self.spawn(spawn);
             if kind == ObjectType::Town {
-                let at = self.objects[&id].flat();
+                let town = self.objects.get_mut(&id).unwrap();
+                // Towns start out believing in whoever owns them.
+                let owner = town.player.clamp(0, 7) as usize;
+                if owner != 0 {
+                    town.belief[owner] = CONVERSION_BELIEF;
+                }
+                let at = town.flat();
                 towns.push((at, id));
             } else if let Some(at) = town_position
                 && let Some((_, town)) = towns.iter().find(|(p, _)| p.distance(at) < 0.5)
@@ -677,6 +690,44 @@ impl World {
         }
     }
 
+    /// Something `player` did at `at` impressed the towns nearby, raising
+    /// their belief in that player. A town changes sides once its belief in
+    /// the player passes [`CONVERSION_BELIEF`] and beats its belief in its
+    /// current owner.
+    pub fn impress(&mut self, player: usize, at: Vec3, amount: f32) {
+        let flat = Vec2::new(at.x, at.z);
+        let towns: Vec<u32> = self
+            .objects
+            .values()
+            .filter(|object| object.kind == ObjectType::Town && object.alive)
+            .filter(|town| town.flat().distance(flat) < IMPRESS_RADIUS)
+            .map(|town| town.id)
+            .collect();
+        for id in towns {
+            let Some(town) = self.objects.get_mut(&id) else {
+                continue;
+            };
+            let falloff = 1.0 - town.flat().distance(flat) / IMPRESS_RADIUS;
+            town.belief[player] += amount * falloff;
+            let owner = town.player.clamp(0, 7) as usize;
+            let converts = owner != player
+                && town.belief[player] >= CONVERSION_BELIEF
+                && town.belief[player] > town.belief[owner];
+            if converts {
+                town.player = player as i32;
+                let name = town.name.clone();
+                for member in self.objects.values_mut() {
+                    if member.town == Some(id) {
+                        member.player = player as i32;
+                    }
+                }
+                self.say(format!(
+                    "the town {name} ({id}) now worships player {player}"
+                ));
+            }
+        }
+    }
+
     pub fn add_event(&mut self, event: i32, amount: f32) {
         *self.events.entry(event).or_default() += amount.abs();
     }
@@ -766,6 +817,7 @@ impl World {
                 .unwrap_or(0.0)
         };
         let mut flocks: Vec<(u32, Vec3)> = Vec::new();
+        let mut landings: Vec<(Vec3, f32)> = Vec::new();
         for object in self.objects.values_mut() {
             if Some(object.id) == held {
                 continue;
@@ -775,9 +827,11 @@ impl World {
                 object.position += object.velocity * seconds;
                 let ground = height(object.position.x, object.position.z);
                 if object.position.y <= ground {
+                    let impact = object.velocity.length();
                     object.position.y = ground;
                     object.velocity = Vec3::ZERO;
                     object.hit = true;
+                    landings.push((object.position, impact * object.scale.max(0.5)));
                 }
                 continue;
             }
@@ -824,6 +878,10 @@ impl World {
         {
             object.position = self.hand.position + Vec3::Y * 4.0;
         }
+        for (at, impact) in landings {
+            // A thrown object crashing down near people impresses them.
+            self.impress(PLAYER, at, 2.0 + impact * 0.05);
+        }
         if self
             .movie
             .is_some_and(|(_, started)| now - started > MOVIE_SECONDS)
@@ -838,5 +896,65 @@ impl World {
 impl Default for World {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn impressive_acts_win_over_a_town() {
+        let mut world = World::new();
+        let town = world.spawn(Spawn {
+            kind: ObjectType::Town,
+            player: 2,
+            position: Vec3::new(100.0, 0.0, 100.0),
+            ..Spawn::default()
+        });
+        world.objects.get_mut(&town).unwrap().belief[2] = CONVERSION_BELIEF;
+        let house = world.spawn(Spawn {
+            kind: ObjectType::Abode,
+            player: 2,
+            position: Vec3::new(105.0, 0.0, 100.0),
+            ..Spawn::default()
+        });
+        world.objects.get_mut(&house).unwrap().town = Some(town);
+        // Far away acts do nothing.
+        world.impress(PLAYER, Vec3::new(1000.0, 0.0, 1000.0), 500.0);
+        assert_eq!(world.objects[&town].player, 2);
+        for _ in 0..20 {
+            world.impress(PLAYER, Vec3::new(110.0, 0.0, 100.0), 10.0);
+        }
+        assert_eq!(world.objects[&town].player, PLAYER as i32);
+        assert_eq!(world.objects[&house].player, PLAYER as i32);
+    }
+
+    #[test]
+    fn a_thrown_rock_impresses_the_town_it_lands_in() {
+        let mut world = World::new();
+        let town = world.spawn(Spawn {
+            kind: ObjectType::Town,
+            position: Vec3::new(100.0, 0.0, 100.0),
+            ..Spawn::default()
+        });
+        let rock = world.spawn(Spawn {
+            kind: ObjectType::Rock,
+            position: Vec3::new(300.0, 0.0, 300.0),
+            ..Spawn::default()
+        });
+        assert!(world.pick_up(rock));
+        world.hand.position = Vec3::new(100.0, 40.0, 100.0);
+        world.throw_held(Vec3::new(0.0, -10.0, 0.0));
+        for _ in 0..50 {
+            world.update(0.1);
+        }
+        assert!(
+            world.objects[&rock]
+                .position
+                .distance(Vec3::new(100.0, 0.0, 100.0))
+                < 1.0
+        );
+        assert!(world.objects[&town].belief[PLAYER] > 2.0);
     }
 }
