@@ -1278,17 +1278,26 @@ impl CampaignHost {
             "GET_MANA_FOR_SPELL" => float(0.0),
             "SPELL_AT_POS" | "SPELL_AT_POINT" | "SPELL_AT_THING" => {
                 // The effect of a spell a script casts, not one to take.
-                let (at, follow, seconds) = match name {
-                    "SPELL_AT_POS" => (vec3(a, 1), None, a[8].float()),
-                    "SPELL_AT_POINT" => (vec3(a, 1), None, 0.0),
+                let (at, follow, from, radius, seconds) = match name {
+                    "SPELL_AT_POS" => {
+                        let from = Some(vec3(a, 4));
+                        (vec3(a, 1), None, from, a[7].float(), a[8].float())
+                    }
+                    "SPELL_AT_POINT" => (vec3(a, 1), None, None, 0.0, 0.0),
                     _ => {
                         let target = a[1].object();
-                        (world.position(target), Some(target), a[6].float())
+                        let (at, from) = (world.position(target), Some(vec3(a, 2)));
+                        (at, Some(target), from, a[5].float(), a[6].float())
                     }
                 };
                 let id = world.create(ObjectType::OneShotSpell, -1, at);
                 if let Some(file) = effects::magic(a[0].int()) {
                     world.start_effect(file, at, follow, Some(id), seconds);
+                    world.set_effect_magnitude(radius);
+                    // Casting from the spot itself is no cast from afar.
+                    if let Some(from) = from.filter(|from| from.distance(at) > 1.0) {
+                        world.cast_effect_from(from);
+                    }
                 }
                 if let Some(spell) = world.get_mut(id) {
                     spell.pickupable = false;

@@ -457,8 +457,16 @@ pub struct VisualEffect {
     pub started: f64,
     /// When it starts winding down.
     pub until: f64,
+    /// Where it was cast from, for those that fly or reach to `position`.
+    pub from: Option<Vec3>,
+    /// How strong or wide it is: a shield's radius, say.
+    pub magnitude: f32,
 }
 
+/// How far a shield the player casts reaches.
+const SHIELD_RADIUS: f32 = 30.0;
+/// How high above the ground the hand casts a miracle from.
+const HAND_HEIGHT: f32 = 25.0;
 /// How long effects last that nothing ends, in seconds.
 pub const EFFECT_SECONDS: f64 = 4.0;
 /// How long a wound-down effect is kept for its last atoms to fade.
@@ -533,6 +541,8 @@ pub const PULL_TOP: f32 = 100.0;
 
 /// Miracle kinds, as `OneShotSpell` subtypes.
 pub mod miracle {
+    pub const SHIELD: i32 = 4;
+    pub const PHYSICAL_SHIELD: i32 = 5;
     pub const FOOD: i32 = 3;
 }
 
@@ -805,8 +815,26 @@ impl World {
             handle,
             started: self.time,
             until: self.time + seconds,
+            from: None,
+            magnitude: 1.0,
         });
         self.next_effect += 1;
+    }
+
+    /// Says how strong or wide the effect just started is.
+    pub fn set_effect_magnitude(&mut self, magnitude: f32) {
+        if magnitude > 0.0
+            && let Some(effect) = self.effects.last_mut()
+        {
+            effect.magnitude = magnitude;
+        }
+    }
+
+    /// Says where the effect just started was cast from.
+    pub fn cast_effect_from(&mut self, from: Vec3) {
+        if let Some(effect) = self.effects.last_mut() {
+            effect.from = Some(from);
+        }
     }
 
     pub fn delete(&mut self, id: u32) {
@@ -957,6 +985,10 @@ impl World {
         }
         if let Some(file) = super::effects::miracle(subtype) {
             self.start_effect(file, at, None, None, 0.0);
+            self.cast_effect_from(at + Vec3::Y * HAND_HEIGHT);
+            if subtype == miracle::SHIELD || subtype == miracle::PHYSICAL_SHIELD {
+                self.set_effect_magnitude(SHIELD_RADIUS);
+            }
         }
         self.say(format!("miracle {subtype} cast at {:.0},{:.0}", at.x, at.z));
         self.delete(id);

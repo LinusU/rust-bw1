@@ -157,6 +157,14 @@ pub struct SavedEffect {
     handle: Option<u32>,
     started: f64,
     until: f64,
+    #[serde(default)]
+    from: Option<Vec3>,
+    #[serde(default = "full_strength")]
+    magnitude: f32,
+}
+
+fn full_strength() -> f32 {
+    1.0
 }
 
 impl<'de> Deserialize<'de> for VisualEffect {
@@ -181,6 +189,8 @@ impl TryFrom<SavedEffect> for VisualEffect {
             handle: saved.handle,
             started: saved.started,
             until: saved.until,
+            from: saved.from,
+            magnitude: saved.magnitude,
         })
     }
 }
