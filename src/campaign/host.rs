@@ -173,13 +173,19 @@ impl CampaignHost {
     fn set_property(&mut self, prop: i32, id: u32, value: f32) {
         use property::*;
         let held = self.world.hand.held;
+        let players_creature = self.world.creature == Some(id);
         let Some(object) = self.world.get_mut(id) else {
             return;
         };
         match prop {
             HEALTH => {
                 object.health = value;
-                if value <= 0.0 && object.kind.is_living() && !object.indestructible {
+                // The player's creature faints after a lost fight; it lives on.
+                if value <= 0.0
+                    && object.kind.is_living()
+                    && !object.indestructible
+                    && !players_creature
+                {
                     object.alive = false;
                 }
             }
@@ -778,6 +784,13 @@ impl CampaignHost {
             }
             "OBJECT_DELETE" => {
                 let id = a[0].object();
+                if world
+                    .get(id)
+                    .is_some_and(|o| o.kind == ObjectType::Creature)
+                {
+                    let script = context.script.name.clone();
+                    world.say(format!("{script} deletes creature {id}"));
+                }
                 world.delete(id);
                 vec![]
             }
