@@ -383,6 +383,22 @@ enum Emission {
 
 #[derive(Clone, Debug)]
 enum Rule {
+    /// A storm's clouds, drawing in over its target and then striking.
+    Clouds {
+        count: usize,
+        creator: usize,
+        radius: FloatSource,
+        height: FloatSource,
+        scale: FloatSource,
+        shade: f32,
+        alpha: f32,
+        form: f32,
+        spin: f32,
+        /// The group that holds its lightning, and when that starts.
+        strikes: usize,
+        delay: f32,
+        life: f32,
+    },
     Create {
         offset: Vec3,
         creator: usize,
@@ -568,11 +584,14 @@ fn compile(file: &EffectFile) -> EffectKind {
         let class = by_name.get(name?)?;
         Some(match class.kind.as_str() {
             "ConstFloatProvider" => FloatSource::Const(class.number("ConstValue", 0.0)),
-            "MagnitudeFloatProvider" => FloatSource::Magnitude {
-                scale: class.number("ScaleBy", 1.0),
-                min: class.number("Minimum", f32::MIN),
-                max: class.number("Maximum", f32::MAX),
-            },
+            // A cast's strength is always full here.
+            "MagnitudeFloatProvider" | "MagnitudeTimesStrengthFloatProvider" => {
+                FloatSource::Magnitude {
+                    scale: class.number("ScaleBy", 1.0),
+                    min: class.number("Minimum", f32::MIN),
+                    max: class.number("Maximum", f32::MAX),
+                }
+            }
             _ => FloatSource::Const(class.number("ScaleBy", 1.0)),
         })
     };
@@ -798,6 +817,22 @@ fn compile(file: &EffectFile) -> EffectKind {
                 speed: n("WiggleSpeed", 1.0),
                 width: n("ForkScaleMax", 1.0),
             },
+            "UR_CloudGather" => Rule::Clouds {
+                count: n("NumAtoms", 1.0).clamp(1.0, 32.0) as usize,
+                creator: creator_of(class, "PCreator"),
+                radius: float_source(class.text("RadiusFloatProvider"))
+                    .unwrap_or(FloatSource::Const(n("MaxRadius", 30.0))),
+                height: float_source(class.text("CloudHeight")).unwrap_or(FloatSource::Const(30.0)),
+                scale: float_source(class.text("ScaleFloatProvider"))
+                    .unwrap_or(FloatSource::Const(0.3)),
+                shade: (n("MinColor", 90.0) + n("MaxColor", 90.0)) / 510.0,
+                alpha: n("MaxAlpha", 180.0) / 255.0,
+                form: n("TimeToForm", 10.0).max(0.1),
+                spin: n("MaxAngularSpeed", 0.0),
+                strikes: n("LightningGroup", 0.0) as usize,
+                delay: n("LightningDelay", 10.0),
+                life: n("LightningLife", 0.3),
+            },
             "LandscapeCollide" => Rule::Collide,
             "UR_GustyWind" => Rule::Wind {
                 speed: n("WindSpeed", 0.0),
@@ -887,6 +922,8 @@ struct Atom {
     age: f32,
     scale: f32,
     base_scale: f32,
+    /// How bright its colour is.
+    shade: f32,
     alpha: f32,
     fade_from: Option<f32>,
     frame: f32,
@@ -958,6 +995,12 @@ const CHAIN_SHEET: f32 = 256.0;
 /// How fast a thrown spell crosses the ground, and its least flight time.
 const THROW_SPEED: f32 = 70.0;
 const THROW_SECONDS: f32 = 0.8;
+/// How far across a storm's cloud is for each unit of its listed size.
+const CLOUD_SPREAD: f32 = 7.0;
+/// How wide a storm is when its cast gives no radius.
+const STORM_RADIUS: f32 = 30.0;
+/// How long one layer of a storm waits between strikes, in seconds.
+const STRIKE_EVERY: f32 = 1.4;
 /// How often lightning takes a new shape, per second.
 const BOLT_RATE: f32 = 12.0;
 /// How long a closing beam takes to fade, in seconds.
@@ -1091,6 +1134,7 @@ impl Effect {
             offset: Vec3::ZERO,
             age: 0.0,
             scale: 1.0,
+            shade: 1.0,
             base_scale: base * scale,
             alpha: 1.0,
             fade_from: None,
@@ -1166,6 +1210,48 @@ impl Effect {
                         atom.offset = *offset;
                         new_collections.extend(next.iter().map(|g| (*g, atom.id)));
                         self.collections[index].atoms.push(atom);
+                    }
+                    &Rule::Clouds {
+                        count,
+                        creator,
+                        radius,
+                        height,
+                        scale,
+                        shade,
+                        alpha,
+                        form,
+                        spin,
+                        ..
+                    } if applies => {
+                        // A cast with no radius of its own still makes a storm.
+                        let magnitude = self.magnitude.max(STORM_RADIUS);
+                        // A cloud's size is its own, not its shadow map's pitch.
+                        let pitch = match self.kind.creators.get(creator) {
+                            Some(Creator {
+                                look: Look::Mist { pitch, .. },
+                                ..
+                            }) => *pitch,
+                            _ => 1.0,
+                        };
+                        while self.collections[index].atoms.len() < count {
+                            let size = (0.8 + 0.2 * self.random.next()) * CLOUD_SPREAD / pitch;
+                            let mut atom = self.atom(creator, self.origin, Vec3::ZERO, 1.0);
+                            atom.base_scale *= scale.value(magnitude) * size;
+                            atom.shade = shade;
+                            self.collections[index].atoms.push(atom);
+                        }
+                        let age = self.collections[index].age;
+                        let formed = (age / form).min(1.0);
+                        for (i, atom) in self.collections[index].atoms.iter_mut().enumerate() {
+                            let share = (i as f32 + 0.5) / count as f32;
+                            let around = i as f32 * GOLDEN_ANGLE + age * spin;
+                            // They come in from twice as far.
+                            let out = radius.value(magnitude) * share.sqrt() * (2.0 - formed);
+                            atom.position = self.origin
+                                + Vec3::new(around.cos(), 0.0, around.sin()) * out
+                                + Vec3::Y * height.value(magnitude);
+                            atom.alpha = alpha * formed;
+                        }
                     }
                     Rule::Throw { creator, next } if first && applies => {
                         let at = self.source.unwrap_or(self.origin);
@@ -1624,33 +1710,63 @@ impl Effect {
                         for bolt in 0..count {
                             // The first strikes the target itself.
                             let spread = if bolt == 0 { 0.0 } else { reach * 0.25 };
-                            let angle = random.next() * std::f32::consts::TAU;
-                            let distance = random.next().sqrt() * spread;
-                            let x = self.origin.x + angle.cos() * distance;
-                            let z = self.origin.z + angle.sin() * distance;
-                            let to = Vec3::new(x, ground(x, z), z);
-                            let points = jagged(&mut random, from, to, joints, 0.06);
-                            // A fork leaves part of the way down.
-                            let split = points[points.len() / 2];
-                            let side = random.direction() * from.distance(to) * 0.2;
-                            let fork = jagged(&mut random, split, to + side, joints / 2, 0.08);
-                            chains.push(Chain {
-                                look: &made.look,
-                                points,
-                                width: scale * 0.4,
-                                color: made.color,
-                                scroll: 0.0,
-                                variant: (bolt % 4) as u32,
-                            });
-                            chains.push(Chain {
-                                look: &made.look,
-                                points: fork,
-                                width: scale * 0.2,
-                                color: made.color,
-                                scroll: 0.0,
-                                variant: (bolt % 4) as u32,
-                            });
+                            let to = near(&mut random, self.origin, spread, ground);
+                            fork_bolt(
+                                &mut chains,
+                                &made.look,
+                                made.color,
+                                (from, to),
+                                (joints, scale),
+                                bolt,
+                                &mut random,
+                            );
                         }
+                    }
+                    Rule::Clouds {
+                        radius,
+                        height,
+                        strikes,
+                        delay,
+                        life,
+                        ..
+                    } if closed_for.is_none() && collection.age > delay => {
+                        let since = collection.age - delay;
+                        // Each flash lasts `life`, out of step with the next layer.
+                        let turn = since + entry.group as f32 * STRIKE_EVERY * 0.5;
+                        if turn.rem_euclid(STRIKE_EVERY) > life {
+                            continue;
+                        }
+                        let bolts = self.kind.rules.iter().find_map(|e| match e.rule {
+                            Rule::Bolts {
+                                creator,
+                                joints,
+                                scale,
+                                ..
+                            } if e.group == strikes => Some((creator, joints, scale)),
+                            _ => None,
+                        });
+                        let Some((creator, joints, scale)) = bolts else {
+                            continue;
+                        };
+                        let Some(made) = self.kind.creators.get(creator) else {
+                            continue;
+                        };
+                        let magnitude = self.magnitude.max(STORM_RADIUS);
+                        let flash = (turn / STRIKE_EVERY) as u64 * 16 + entry.group as u64;
+                        let mut random = Random((self.seed ^ flash << 20).wrapping_mul(MIX) | 1);
+                        let reach = radius.value(magnitude);
+                        let from = near(&mut random, self.origin, reach * 0.6, ground);
+                        let from = from.with_y(self.origin.y + height.value(magnitude));
+                        let to = near(&mut random, self.origin, reach, ground);
+                        fork_bolt(
+                            &mut chains,
+                            &made.look,
+                            made.color,
+                            (from, to),
+                            (joints, scale),
+                            flash as usize,
+                            &mut random,
+                        );
                     }
                     Rule::Beam {
                         creator,
@@ -1715,6 +1831,9 @@ impl Effect {
                     return None;
                 }
                 let mut color = creator.color;
+                for channel in &mut color[..3] {
+                    *channel *= atom.shade;
+                }
                 color[3] *= atom.alpha * collection.alpha;
                 Some(Draw {
                     id: atom.id,
@@ -1740,6 +1859,41 @@ impl EffectKind {
                 _ => None,
             })
             .unwrap_or(0.0)
+    }
+}
+
+/// A point on the land at random within `spread` of `centre`.
+fn near(random: &mut Random, centre: Vec3, spread: f32, ground: &dyn Fn(f32, f32) -> f32) -> Vec3 {
+    let angle = random.next() * std::f32::consts::TAU;
+    let distance = random.next().sqrt() * spread;
+    let x = centre.x + angle.cos() * distance;
+    let z = centre.z + angle.sin() * distance;
+    Vec3::new(x, ground(x, z), z)
+}
+
+/// Adds a bolt of lightning and the fork that leaves it part of the way down.
+fn fork_bolt<'a>(
+    chains: &mut Vec<Chain<'a>>,
+    look: &'a Look,
+    color: [f32; 4],
+    (from, to): (Vec3, Vec3),
+    (joints, scale): (usize, f32),
+    bolt: usize,
+    random: &mut Random,
+) {
+    let points = jagged(random, from, to, joints, 0.06);
+    let split = points[points.len() / 2];
+    let side = random.direction() * from.distance(to) * 0.2;
+    let fork = jagged(random, split, to + side, joints / 2, 0.08);
+    for (points, width) in [(points, scale * 0.4), (fork, scale * 0.2)] {
+        chains.push(Chain {
+            look,
+            points,
+            width,
+            color,
+            scroll: 0.0,
+            variant: (bolt % 4) as u32,
+        });
     }
 }
 
