@@ -17,6 +17,7 @@ use bevy::{
         Indices, PrimitiveTopology, VertexAttributeValues, skinning::SkinnedMeshInverseBindposes,
     },
     prelude::*,
+    image::{ImageAddressMode, ImageSampler, ImageSamplerDescriptor},
     render::render_resource::{Extent3d, TextureDimension, TextureFormat},
 };
 
@@ -1081,7 +1082,7 @@ fn read_texture(bytes: &[u8]) -> io::Result<Image> {
 }
 
 fn rgba_image(width: u32, height: u32, pixels: Vec<u8>) -> Image {
-    Image::new(
+    let mut image = Image::new(
         Extent3d {
             width,
             height,
@@ -1091,7 +1092,15 @@ fn rgba_image(width: u32, height: u32, pixels: Vec<u8>) -> Image {
         pixels,
         TextureFormat::Rgba8UnormSrgb,
         RenderAssetUsages::RENDER_WORLD,
-    )
+    );
+    // The original wraps texture coordinates beyond the edge, as Direct3D
+    // does by default.
+    image.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
+        address_mode_u: ImageAddressMode::Repeat,
+        address_mode_v: ImageAddressMode::Repeat,
+        ..ImageSamplerDescriptor::linear()
+    });
+    image
 }
 
 fn section(bytes: &[u8], offset: usize, count: usize, stride: usize) -> io::Result<&[u8]> {
