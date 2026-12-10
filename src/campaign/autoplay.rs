@@ -14,6 +14,11 @@ use super::{
 };
 use crate::lhvm::{NATIVES, vm::TaskId};
 
+/// How close the creature must come for a goal to count as reached.
+const REACHED: f32 = 40.0;
+/// How long a reached goal yields to others, in seconds.
+const REACHED_MEMORY: f64 = 300.0;
+
 /// A pause this long between sounds starts a new sequence.
 const RING_GAP: f64 = 3.0;
 /// How long the player keeps trying to win over a town a script looked at.
@@ -41,6 +46,8 @@ pub struct Autoplayer {
     watched: std::collections::HashMap<u32, f64>,
     /// Where scripts measured the leashed creature against last tick.
     goals: Vec<Vec3>,
+    /// Goals the creature has been led to, and when it got there.
+    reached: Vec<(Vec3, f64)>,
     /// When the creature last landed a blow.
     last_punch: f64,
     /// When the player last put the leash on or took it off.
@@ -445,9 +452,26 @@ impl Autoplayer {
         }
         // Lead the creature to a place that stays put, a short pull ahead,
         // taking it on the leash first.
-        let goal = goals
+        // A goal the creature has just reached yields to the others, so a
+        // script that keeps measuring it cannot hold the creature there.
+        self.reached.retain(|(_, at)| now - at < REACHED_MEMORY);
+        for (at, goal) in &goals {
+            if at.distance(*goal) < REACHED
+                && !self.reached.iter().any(|(r, _)| r.distance(*goal) < 0.01)
+            {
+                self.reached.push((*goal, now));
+            }
+        }
+        let stable: Vec<(Vec3, Vec3)> = goals
             .iter()
-            .find(|(_, goal)| self.goals.iter().any(|last| last.distance(*goal) < 0.01))
+            .filter(|(_, goal)| self.goals.iter().any(|last| last.distance(*goal) < 0.01))
+            .copied()
+            .collect();
+        let fresh = |goal: &Vec3| !self.reached.iter().any(|(r, _)| r.distance(*goal) < 0.01);
+        let goal = stable
+            .iter()
+            .find(|(_, goal)| fresh(goal))
+            .or(stable.first())
             .copied();
         self.goals = goals.iter().map(|(_, goal)| *goal).collect();
         if goal.is_some()
