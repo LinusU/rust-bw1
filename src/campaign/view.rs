@@ -659,6 +659,9 @@ fn player_hand(
     } else {
         *hand.1 = Visibility::Hidden;
     }
+    if keys.just_pressed(KeyCode::KeyL) {
+        world.toggle_leash();
+    }
     if let Some(id) = world.hand.locked {
         if keys.just_pressed(KeyCode::KeyX) {
             world.interact(-1.0);
@@ -700,10 +703,11 @@ fn player_hand(
     let target = pick_object(world, (camera_view, camera_transform), cursor);
     match target {
         Some(id) => {
-            world.click(id);
+            let fetched = world.click(id);
             let kind = world.get(id).map(|object| object.kind);
-            if world.hand.locked.is_some() {
-                // Locked onto the creature: drag to stroke, X to slap.
+            if fetched || world.hand.locked.is_some() {
+                // The leashed creature fetches it, or the hand is locked
+                // onto the creature: drag to stroke, X to slap.
             } else if kind == Some(ObjectType::Citadel) {
                 world.inside_temple = Some(now);
             } else if kind != Some(ObjectType::Highlight)
@@ -712,7 +716,10 @@ fn player_hand(
             {
                 world.pick_up(id);
             }
-            if double && let Some(object) = world.get(id) {
+            if double
+                && !world.tie_leash(id)
+                && let Some(object) = world.get(id)
+            {
                 let at = object.position;
                 world.double_click(at, true);
             }

@@ -415,6 +415,14 @@ pub mod action {
     pub const EAT: i32 = 11;
 }
 
+/// How far the hand can be from a leashed creature before it follows.
+pub const LEASH_SLACK: f32 = 15.0;
+/// Property slot holding what the creature is on its way to pick up.
+pub const FETCHING: i32 = 2006;
+/// How close the creature gets to something to pick it up.
+pub const FETCH_REACH: f32 = 8.0;
+/// Beyond this the leash goes slack and the creature stays put.
+pub const LEASH_REACH: f32 = 120.0;
 /// How fast thrown objects fall, in game units per second squared.
 pub const GRAVITY: f32 = 30.0;
 /// Property slot holding what a thrown object was aimed at.
@@ -892,9 +900,34 @@ impl World {
 
     /// The player clicks an object. Clicking their creature locks the hand
     /// onto it, ready to stroke or slap; clicking anything else lets go.
-    pub fn click(&mut self, id: u32) {
+    ///
+    /// Returns whether the click went to the leashed creature, which then
+    /// goes to pick the object up.
+    pub fn click(&mut self, id: u32) -> bool {
+        use super::creature::{LEASHED_TO, LEASHED_TO_HAND};
         self.input.clicked = Some(id);
         self.hand.locked = (Some(id) == self.creature).then_some(id);
+        let Some(creature) = self.creature.filter(|creature| *creature != id) else {
+            return false;
+        };
+        let leashed = self
+            .get(creature)
+            .is_some_and(|o| o.properties.get(&LEASHED_TO) == Some(&LEASHED_TO_HAND));
+        let under_hand = self.position(id).distance(self.hand.position) < FETCH_REACH * 1.5;
+        let fetchable = under_hand && self.get(id).is_some_and(|o| o.pickupable);
+        if !(leashed && fetchable) {
+            return false;
+        }
+        let at = self.position(id);
+        if let Some(object) = self.get_mut(creature) {
+            object.properties.insert(FETCHING, id as f32);
+            object.motion = Some(Motion {
+                target: at,
+                radius: FETCH_REACH * 0.5,
+                speed: object.kind.speed(),
+            });
+        }
+        true
     }
 
     /// Strokes (positive) or slaps (negative) the creature the hand is
@@ -907,6 +940,52 @@ impl World {
                 .properties
                 .insert(INTERACTION, magnitude.clamp(-1.0, 1.0));
         }
+    }
+
+    /// The player puts the leash on their creature, or takes it off. A
+    /// leashed creature follows the hand.
+    pub fn toggle_leash(&mut self) {
+        use super::creature::{LEASHED_TO, LEASHED_TO_HAND};
+        let Some(id) = self.creature else {
+            return;
+        };
+        let Some(creature) = self.get_mut(id) else {
+            return;
+        };
+        if creature.properties.remove(&LEASHED_TO).is_none() {
+            creature.properties.insert(LEASHED_TO, LEASHED_TO_HAND);
+        }
+    }
+
+    /// The player takes the creature by the leash, untying it from whatever
+    /// it was tied to.
+    pub fn leash_to_hand(&mut self) {
+        use super::creature::{LEASHED_TO, LEASHED_TO_HAND};
+        if let Some(id) = self.creature
+            && let Some(creature) = self.get_mut(id)
+        {
+            creature.properties.insert(LEASHED_TO, LEASHED_TO_HAND);
+        }
+    }
+
+    /// The player ties the leash held in the hand to an object, so the
+    /// creature stays by it. Returns whether the leash was tied.
+    pub fn tie_leash(&mut self, to: u32) -> bool {
+        use super::creature::{LEASHED_TO, LEASHED_TO_HAND};
+        let Some(creature) = self.creature.filter(|creature| *creature != to) else {
+            return false;
+        };
+        if self.get(to).is_none() {
+            return false;
+        }
+        let Some(object) = self.get_mut(creature) else {
+            return false;
+        };
+        if object.properties.get(&LEASHED_TO) != Some(&LEASHED_TO_HAND) {
+            return false;
+        }
+        object.properties.insert(LEASHED_TO, to as f32);
+        true
     }
 
     /// The player double-clicks to send the camera to a place.
@@ -958,6 +1037,60 @@ impl World {
                 .and_then(|land| land.height_at(x, z))
                 .unwrap_or(0.0)
         };
+        // A creature sent to fetch something picks it up once it is there,
+        // and carries what it holds.
+        if let Some(creature) = self.creature
+            && let Some(fetching) = self
+                .get(creature)
+                .and_then(|o| o.properties.get(&FETCHING).copied())
+        {
+            let item = fetching as u32;
+            let reached = self.position(item).distance(self.position(creature)) < FETCH_REACH;
+            if reached || self.get(item).is_none() {
+                if let Some(object) = self.objects.get_mut(&creature) {
+                    object.properties.remove(&FETCHING);
+                    if reached {
+                        object.properties.insert(super::creature::CARRIED, fetching);
+                        object.motion = None;
+                    }
+                }
+                if reached {
+                    self.say(format!("creature picks up {item}"));
+                }
+            }
+        }
+        let carried: Vec<(u32, Vec3)> = self
+            .objects
+            .values()
+            .filter(|o| o.kind == ObjectType::Creature && o.alive)
+            .filter_map(|o| {
+                let item = *o.properties.get(&super::creature::CARRIED)? as u32;
+                (item != 0).then_some((item, o.position + Vec3::Y * 8.0))
+            })
+            .collect();
+        for (item, at) in carried {
+            if let Some(object) = self.objects.get_mut(&item) {
+                object.position = at;
+                object.motion = None;
+            }
+        }
+        // A creature on the leash walks after the hand.
+        let hand = self.hand.position;
+        if let Some(creature) = self.creature
+            && let Some(object) = self.objects.get_mut(&creature)
+            && object.properties.get(&super::creature::LEASHED_TO)
+                == Some(&super::creature::LEASHED_TO_HAND)
+            && object.velocity == Vec3::ZERO
+            && !object.properties.contains_key(&FETCHING)
+            && object.position.distance(hand) > LEASH_SLACK
+            && object.position.distance(hand) < LEASH_REACH
+        {
+            object.motion = Some(Motion {
+                target: hand,
+                radius: LEASH_SLACK * 0.5,
+                speed: object.kind.speed(),
+            });
+        }
         let mut flocks: Vec<(u32, Vec3)> = Vec::new();
         let mut landings: Vec<(Vec3, f32)> = Vec::new();
         let mut knocked: Vec<(u32, Vec3)> = Vec::new();

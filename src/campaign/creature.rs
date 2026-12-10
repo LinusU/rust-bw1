@@ -17,6 +17,8 @@ use crate::lhvm::{NativeContext, Value};
 pub const CARRIED: i32 = 2000;
 /// Property slot holding the object a creature is leashed to.
 pub const LEASHED_TO: i32 = 2001;
+/// `LEASHED_TO` value for a creature the player leads by the hand.
+pub const LEASHED_TO_HAND: f32 = -1.0;
 /// Property slot holding the creature's development stage.
 pub const DEV_STAGE: i32 = 2002;
 /// The action a script last told the creature to do.
@@ -238,7 +240,17 @@ pub fn call(
             }
             vec![]
         }
-        "ATTACH_OBJECT_LEASH_TO_HAND" | "TOGGLE_LEASH" | "SET_LEASH_WORKS" => vec![],
+        "ATTACH_OBJECT_LEASH_TO_HAND" => {
+            if let Some(object) = world.get_mut(a[0].object()) {
+                object.properties.insert(LEASHED_TO, LEASHED_TO_HAND);
+            }
+            vec![]
+        }
+        "TOGGLE_LEASH" => {
+            world.toggle_leash();
+            vec![]
+        }
+        "SET_LEASH_WORKS" => vec![],
         _ => return None,
     })
 }
