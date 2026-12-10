@@ -63,9 +63,16 @@ fn water_color(world: vec3<f32>, to_camera: vec3<f32>) -> vec3<f32> {
 @fragment
 fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> FragmentOutput {
     var pbr = pbr_input_from_standard_material(in, front);
-    // A model of the land has no sea.
-    if surface.water.y < 0.0 && pbr.material.base_color.a > 0.5 {
-        discard;
+    // A model of the land has no sea, and shows its own colours whatever the
+    // sun is doing.
+    if surface.water.y < 0.0 {
+        if pbr.material.base_color.a > 0.5 {
+            discard;
+        }
+        var model: FragmentOutput;
+        model.color = main_pass_post_lighting_processing(
+            pbr, vec4(pbr.material.base_color.rgb, 1.0));
+        return model;
     }
     let water_coverage = max(pbr.material.base_color.a, surface.water.y);
     pbr.material.base_color.a = 1.0;

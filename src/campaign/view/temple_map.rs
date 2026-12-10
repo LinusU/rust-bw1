@@ -58,8 +58,8 @@ pub(super) fn show_temple_map(
             continue;
         };
         surface.extension.leave_out_water();
-        // The hall is dim, and the original shows its model brightly.
-        surface.base.base_color = Color::linear_rgb(1.4, 1.5, 1.2);
+        // The original's model shines in the dim hall.
+        surface.base.base_color = Color::linear_rgb(1.3, 1.35, 1.0);
         commands.spawn((
             mesh.clone(),
             MeshMaterial3d(surfaces.add(surface)),
