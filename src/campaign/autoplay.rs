@@ -24,6 +24,10 @@ const VISITED: f32 = 60.0;
 /// How long a visited place yields to others, in seconds.
 const VISITED_MEMORY: f64 = 120.0;
 
+/// How long the hand keeps heading for one place a script measures it
+/// against, in seconds.
+const HOVER_STICK: f64 = 4.0;
+
 /// A pause this long between sounds starts a new sequence.
 const RING_GAP: f64 = 3.0;
 /// How long the player keeps trying to win over a town a script looked at.
@@ -51,6 +55,8 @@ pub struct Autoplayer {
     watched: std::collections::HashMap<u32, f64>,
     /// Where scripts measured the leashed creature against last tick.
     goals: Vec<Vec3>,
+    /// Where the hand is heading, and since when.
+    hover: Option<(Vec3, f64)>,
     /// Places the camera has flown to, and when it got there.
     visited: Vec<(Vec3, f64)>,
     /// Goals the creature has been led to, and when it got there.
@@ -107,7 +113,14 @@ impl Autoplayer {
     }
 
     /// Chooses actions from the calls waiting scripts made last tick.
-    pub fn decide(&mut self, host: &CampaignHost, focus: &[TaskId]) -> Vec<Action> {
+    /// Decides what to do about what the `focus` tasks wait for. Clicks the
+    /// `primary` tasks, the storyline's own chain, want come first.
+    pub fn decide(
+        &mut self,
+        host: &CampaignHost,
+        focus: &[TaskId],
+        primary: &[TaskId],
+    ) -> Vec<Action> {
         let world = &host.world;
         let now = world.time;
         let mut actions = Vec::new();
@@ -165,11 +178,13 @@ impl Autoplayer {
         let calls = focus
             .iter()
             .rev()
-            .filter_map(|task| host.polls.get(task))
-            .flatten();
+            .filter_map(|task| Some((primary.contains(task), host.polls.get(task)?)))
+            .flat_map(|(primary, polls)| polls.iter().map(move |call| (primary, call)));
+        let mut primary_clicks: Vec<u32> = Vec::new();
         {
             let mut last_position: Option<u32> = None;
-            for (index, args) in calls {
+            for (from_primary, (index, args)) in calls {
+                let clicks_before = click_candidates.len();
                 let name = NATIVES[*index].name;
                 // A script sounding something out, as in a sequence to repeat.
                 if name == "PLAY_SOUND_EFFECT"
@@ -288,6 +303,19 @@ impl Autoplayer {
                             pick_ups.push(food.1);
                         }
                     }
+                    // A script counting what the creature eats: bring it
+                    // the food the hand holds.
+                    "GET_ACTION_COUNT"
+                        if args[0].int() == super::world::action::EAT
+                            && Some(args[1].object()) == world.creature
+                            && world
+                                .hand
+                                .held
+                                .and_then(|id| world.get(id))
+                                .is_some_and(|o| o.kind.is_edible()) =>
+                    {
+                        carry.push(world.position(args[1].object()));
+                    }
                     "IS_LEASHED" if Some(args[0].object()) == world.creature => {
                         let leashed = world.get(args[0].object()).is_some_and(|o| {
                             o.properties.contains_key(&super::creature::LEASHED_TO)
@@ -394,6 +422,9 @@ impl Autoplayer {
                     }
                     _ => {}
                 }
+                if from_primary {
+                    primary_clicks.extend_from_slice(&click_candidates[clicks_before..]);
+                }
             }
         }
         // Fly to where a script wants the camera. Once there, other places
@@ -465,9 +496,13 @@ impl Autoplayer {
         }
         // One click a tick. Click each thing twice, as some choices ask for
         // confirmation, before moving on to the next.
+        // The storyline's own chain first: side puzzles must not click
+        // between the two clicks of a confirmation.
+        let from_chain = !primary_clicks.is_empty();
         let click = click_candidates
             .iter()
             .copied()
+            .filter(|id| !from_chain || primary_clicks.contains(id))
             .filter(|id| self.clicks.get(id).is_none_or(|(at, _)| now - at > 1.5))
             .min_by_key(
                 |id| match self.clicks.get(id).map_or(0, |(_, count)| *count) {
@@ -571,7 +606,11 @@ impl Autoplayer {
             };
             self.watched.insert(town, now);
         }
-        if actions.is_empty() && fly.is_none() && targets.is_empty() && now - self.last_throw > 1.5
+        if actions.is_empty()
+            && fly.is_none()
+            && targets.is_empty()
+            && world.hand.held.is_none()
+            && now - self.last_throw > 1.5
         {
             // With nothing else to do, win over towns the scripts watch the
             // owner or the player's belief of.
@@ -627,9 +666,28 @@ impl Autoplayer {
         let lead = goal
             .filter(|_| leashed_creature.is_some())
             .map(|(at, goal)| at + (goal - at).clamp_length_max(30.0));
+        // Keep heading for the same place for a while, so scripts measuring
+        // the hand against different things take turns rather than tug it
+        // back and forth.
+        let hover = match (self.hover, hover) {
+            (Some((target, since)), _)
+                if now - since < HOVER_STICK && world.hand.position.distance(target) > 2.0 =>
+            {
+                Some(target)
+            }
+            (_, Some(target)) => {
+                self.hover = Some((target, now));
+                Some(target)
+            }
+            (_, None) => {
+                self.hover = None;
+                None
+            }
+        };
         // Where a script wants the hand comes first; otherwise the hand
         // leads the creature, and nothing else may pull it off course.
         if let Some(target) = hover {
+            actions.retain(|action| !matches!(action, Action::Impress(_)));
             actions.push(Action::Hover(target));
         } else if let Some(target) = lead {
             actions.retain(|action| !matches!(action, Action::PickUp(_) | Action::Impress(_)));

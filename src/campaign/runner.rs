@@ -197,7 +197,8 @@ impl Campaign {
         self.step()?;
         // The player acts on what the main storyline is waiting for.
         let storyline = self.vm.descendants("LandControlAll");
-        let actions = player.decide(&self.host, &storyline);
+        let chain = self.vm.wait_chain("LandControlAll");
+        let actions = player.decide(&self.host, &storyline, &chain);
         // The stand-in player holds keys for one tick at a time.
         self.host.world.input.keys.clear();
         player.act(&mut self.host, &actions);
