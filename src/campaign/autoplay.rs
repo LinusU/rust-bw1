@@ -15,6 +15,10 @@ use super::{
 use crate::lhvm::{NATIVES, vm::TaskId};
 
 /// How close the creature must come for a goal to count as reached.
+/// Clicks on one object after which a side quest only gets every other
+/// `TIRED_SPELL` seconds.
+const TIRED_CLICKS: u32 = 30;
+const TIRED_SPELL: f64 = 30.0;
 const REACHED: f32 = 40.0;
 /// How long a reached goal yields to others, in seconds.
 const REACHED_MEMORY: f64 = 300.0;
@@ -63,6 +67,8 @@ pub struct Autoplayer {
     reached: Vec<(Vec3, f64)>,
     /// When the creature last landed a blow.
     last_punch: f64,
+    /// Throws made to win over each town.
+    impressed: std::collections::BTreeMap<u32, u32>,
     /// Fight moves made, to alternate dodges and strikes.
     punches: u32,
     /// When the player last put the leash on or took it off.
@@ -524,7 +530,8 @@ impl Autoplayer {
                 .iter()
                 .any(|(v, _)| v.distance(**target) < 0.01)
         };
-        let fly: Option<Vec3> = flights.iter().find(unvisited).or(flights.first()).copied();
+        let fresh_flight = flights.iter().find(unvisited).copied();
+        let fly: Option<Vec3> = fresh_flight.or(flights.first().copied());
         // A creature still holding something up that no script watches any
         // more is told to let go.
         if let Some(creature) = world.creature
@@ -585,6 +592,17 @@ impl Autoplayer {
             .copied()
             .filter(|id| !from_chain || primary_clicks.contains(id))
             .filter(|id| self.clicks.get(id).is_none_or(|(at, _)| now - at > 1.5))
+            // A side quest that clicking has not moved on by now may want
+            // something else: leave the hand free every other while, for
+            // what the autoplayer does when idle.
+            .filter(|id| {
+                from_chain
+                    || self
+                        .clicks
+                        .get(id)
+                        .is_none_or(|(_, count)| *count < TIRED_CLICKS)
+                    || (now / TIRED_SPELL) as i64 % 2 == 0
+            })
             .min_by_key(
                 |id| match self.clicks.get(id).map_or(0, |(_, count)| *count) {
                     1 => 0,
@@ -709,10 +727,11 @@ impl Autoplayer {
             };
             self.watched.insert(town, now);
         }
+        // Places already looked at again and again need not keep the
+        // hand from winning towns over.
         if actions.is_empty()
-            && fly.is_none()
+            && fresh_flight.is_none()
             && targets.is_empty()
-            && world.hand.held.is_none()
             && now - self.last_throw > 1.5
         {
             // With nothing else to do, win over towns the scripts watch the
@@ -727,9 +746,14 @@ impl Autoplayer {
                         town.kind == ObjectType::Town && town.alive && town.player != PLAYER as i32
                     })
                 })
+                // Take turns: a script may keep one town from changing
+                // sides until something else is done.
                 .min_by(|a, b| {
+                    let throws = |id: &u32| self.impressed.get(id).copied().unwrap_or(0);
                     let distance = |id: &u32| world.position(*id).distance(world.camera.focus);
-                    distance(a).total_cmp(&distance(b))
+                    throws(a)
+                        .cmp(&throws(b))
+                        .then(distance(a).total_cmp(&distance(b)))
                 });
             if let Some(town) = watched {
                 actions.push(Action::Impress(town));
@@ -910,6 +934,11 @@ impl Autoplayer {
                 }
                 Action::Impress(town) => {
                     self.last_throw = now;
+                    // Put down what the hand holds with nowhere to go.
+                    if host.world.hand.held.is_some() {
+                        host.world.drop_held();
+                    }
+                    *self.impressed.entry(*town).or_default() += 1;
                     let at = host.world.position(*town);
                     let rock = host
                         .world
