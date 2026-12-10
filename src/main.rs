@@ -1,6 +1,7 @@
 mod campaign;
 mod data_audit;
 mod game;
+mod game_font;
 mod land_animals;
 mod land_environment;
 mod land_physics;
