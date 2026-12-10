@@ -453,7 +453,10 @@ fn link_props(
             .objects
             .values()
             .filter(|object| !taken.contains(&object.id) && visible_kind(object.kind))
-            .map(|object| (object.flat().distance(at), object.id))
+            .map(|object| {
+                let placed = object.origin.unwrap_or_else(|| object.flat());
+                (placed.distance(at), object.id)
+            })
             .filter(|(distance, _)| *distance < 0.75)
             .min_by(|a, b| a.0.total_cmp(&b.0));
         if let Some((_, id)) = found {
@@ -468,6 +471,13 @@ fn link_props(
                 base_scale,
             });
             visuals.by_object.insert(id, entity);
+        } else if world
+            .removed
+            .iter()
+            .any(|removed| removed.distance(at) < 0.75)
+        {
+            // A loaded game where scripts had deleted this object.
+            commands.entity(entity).despawn();
         }
     }
     visuals.linked = true;

@@ -224,6 +224,8 @@ pub struct Object {
     pub created_at: f64,
     pub hit: bool,
     pub high_detail: bool,
+    /// Where the land script placed it, across the land.
+    pub origin: Option<Vec2>,
     /// Properties without dedicated fields, by `SCRIPT_OBJECT_PROPERTY`.
     pub properties: std::collections::HashMap<i32, f32>,
 }
@@ -429,6 +431,9 @@ pub struct World {
     /// Visual effects running on the land.
     pub effects: Vec<VisualEffect>,
     next_effect: u64,
+    /// Where deleted objects from the land script stood, so a restored view
+    /// leaves out their props.
+    pub removed: Vec<Vec2>,
     #[serde(skip)]
     pub log: Vec<String>,
     #[serde(skip)]
@@ -626,6 +631,7 @@ impl World {
             verbose: false,
             effects: Vec::new(),
             next_effect: 1,
+            removed: Vec::new(),
         }
     }
 
@@ -646,6 +652,7 @@ impl World {
         self.fight_hits.clear();
         self.screen_texts.clear();
         self.effects.clear();
+        self.removed.clear();
         self.hand.held = None;
         self.land_name = name.to_owned();
         self.landscape = Some(landscape);
@@ -653,7 +660,9 @@ impl World {
         for spawn in spawns {
             let town_position = spawn.town_position;
             let kind = spawn.kind;
+            let origin = Vec2::new(spawn.position.x, spawn.position.z);
             let id = self.spawn(spawn);
+            self.objects.get_mut(&id).unwrap().origin = Some(origin);
             if kind == ObjectType::Town {
                 let town = self.objects.get_mut(&id).unwrap();
                 // Towns start out believing in whoever owns them.
@@ -671,6 +680,7 @@ impl World {
         }
         if let Some(mut creature) = creature {
             creature.motion = None;
+            creature.origin = None;
             let id = creature.id;
             creature.position = self.ground(self.camera.focus);
             self.objects.insert(id, creature);
@@ -731,6 +741,7 @@ impl World {
                 created_at: self.time,
                 hit: false,
                 high_detail: false,
+                origin: None,
                 properties: Default::default(),
             },
         );
@@ -801,6 +812,9 @@ impl World {
     pub fn delete(&mut self, id: u32) {
         if let Some(object) = self.objects.get_mut(&id) {
             object.alive = false;
+            if let Some(origin) = object.origin {
+                self.removed.push(origin);
+            }
         }
         if self.hand.held == Some(id) {
             self.hand.held = None;
