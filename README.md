@@ -28,6 +28,7 @@ to the next land on its own when a land's scripts finish.
 | L | Put the leash on the creature or let it go |
 | Space | Skip to the next line of dialogue |
 | P | Pause |
+| F1 | Show the controls, the land and its challenges |
 | Cmd+S (Ctrl+S) | Save the game |
 | Cmd+O (Ctrl+O) | Load the last save |
 

@@ -23,6 +23,7 @@ use super::{
     world::{FIGHT_HEALTH, INTERACTION, ObjectType, World as ScriptWorld, fight},
 };
 use crate::{
+    game_font::{GameFonts, GameText, GameTextPlugin},
     land_environment::{LandEnvironmentPlugin, LandSurface, SceneClock, Sky},
     land_props::{
         AnimalAnimationPlugin, CreatureActivity, CreatureAnimationPlugin, FootprintPlugin, Ground,
@@ -86,11 +87,16 @@ struct HandMarker;
 #[derive(Component)]
 struct DialogueBox;
 
+/// A subtitle: 0 is the line being spoken, then the ones before it.
 #[derive(Component)]
-struct DialogueSpeaker;
+struct DialogueLine(usize);
 
 #[derive(Component)]
-struct DialogueText;
+struct ContinuePrompt;
+
+/// Whether F1 has asked for the controls and the state of the land.
+#[derive(Resource, Default)]
+struct Help(bool);
 
 #[derive(Component)]
 struct Caption;
@@ -168,6 +174,12 @@ pub fn run(
         }));
     }
     let effects = effect_view::EffectView::new(&install);
+    match GameFonts::read(&install) {
+        Ok(fonts) => {
+            app.insert_resource(fonts);
+        }
+        Err(error) => eprintln!("Fonts unavailable: {error}"),
+    }
     match Sky::read(&install) {
         Ok(sky) => {
             app.insert_resource(sky);
@@ -189,12 +201,14 @@ pub fn run(
             notice: None,
         })
         .init_resource::<Visuals>()
+        .init_resource::<Help>()
         .add_plugins((
             LandEnvironmentPlugin,
             VillagerAnimationPlugin,
             AnimalAnimationPlugin,
             FootprintPlugin,
             CreatureAnimationPlugin,
+            GameTextPlugin,
         ))
         .add_systems(Startup, (setup_view, setup_ui, load_land).chain())
         .add_systems(
@@ -213,6 +227,7 @@ pub fn run(
                 effect_view::draw_effects,
                 effect_view::tint_models,
                 draw_ui,
+                draw_subtitles,
                 draw_captions,
             )
                 .chain(),
@@ -328,34 +343,35 @@ fn setup_ui(mut commands: Commands) {
         BackgroundColor(Color::NONE),
         FadeCurtain,
     ));
+    // Subtitles on a dim band across the foot of the screen.
     commands
         .spawn((
             Node {
                 position_type: PositionType::Absolute,
-                left: percent(12),
-                right: percent(12),
-                bottom: px(28),
-                padding: UiRect::axes(px(18), px(12)),
+                left: px(0),
+                right: px(0),
+                bottom: px(0),
+                padding: UiRect::axes(px(18), px(8)),
                 flex_direction: FlexDirection::Column,
-                row_gap: px(4),
+                align_items: AlignItems::Center,
                 ..default()
             },
-            BackgroundColor(Color::srgba(0.05, 0.04, 0.03, 0.82)),
+            BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.55)),
             Visibility::Hidden,
             DialogueBox,
         ))
         .with_children(|panel| {
+            for age in 0..SUBTITLES {
+                panel.spawn((Node::default(), DialogueLine(age)));
+            }
             panel.spawn((
-                Text::new(""),
-                TextFont::from_font_size(15.0),
-                TextColor(Color::srgb(1.0, 0.83, 0.5)),
-                DialogueSpeaker,
-            ));
-            panel.spawn((
-                Text::new(""),
-                TextFont::from_font_size(20.0),
-                TextColor(Color::srgb(0.96, 0.94, 0.9)),
-                DialogueText,
+                Node {
+                    position_type: PositionType::Absolute,
+                    right: px(24),
+                    bottom: px(8),
+                    ..default()
+                },
+                ContinuePrompt,
             ));
         });
     commands.spawn((
@@ -396,10 +412,13 @@ fn setup_ui(mut commands: Commands) {
         ))
         .with_children(|overlay| {
             overlay.spawn((
-                Text::new("Esc: back to the land"),
-                TextFont::from_font_size(16.0),
-                TextColor(Color::srgb(1.0, 0.86, 0.55)),
-                TextLayout::justify(Justify::Center),
+                Node::default(),
+                GameText {
+                    text: "Esc: back to the land".to_owned(),
+                    height: 22.0,
+                    wrap: 600.0,
+                    colour: Color::srgb(1.0, 0.86, 0.55),
+                },
             ));
         });
 }
@@ -1197,7 +1216,7 @@ fn speaker_name(narrator: &str) -> String {
 fn draw_captions(
     mut commands: Commands,
     game: Res<Game>,
-    window: Single<&Window, With<PrimaryWindow>>,
+    camera: Single<&Camera, With<Camera3d>>,
     root: Single<Entity, With<Caption>>,
     mut shown: Local<Vec<(String, [u32; 5])>>,
 ) {
@@ -1211,22 +1230,32 @@ fn draw_captions(
     if *shown == texts {
         return;
     }
-    let height = window.height();
+    let Some(Vec2 {
+        x: window_width,
+        y: height,
+    }) = camera.logical_viewport_size()
+    else {
+        return;
+    };
     commands.entity(*root).despawn_children();
     commands.entity(*root).with_children(|root| {
         for (text, frame) in &texts {
             let [left, top, width, _, size] = frame.map(f32::from_bits);
-            root.spawn((
-                Text::new(display_text(text)),
-                TextFont::from_font_size((size * height).clamp(10.0, 72.0)),
-                TextColor(Color::srgb(1.0, 0.95, 0.8)),
-                TextLayout::justify(Justify::Center),
-                Node {
-                    position_type: PositionType::Absolute,
-                    left: percent(left * 100.0),
-                    top: percent(top * 100.0),
-                    width: percent(width * 100.0),
-                    ..default()
+            root.spawn(Node {
+                position_type: PositionType::Absolute,
+                left: percent(left * 100.0),
+                top: percent(top * 100.0),
+                width: percent(width * 100.0),
+                justify_content: JustifyContent::Center,
+                ..default()
+            })
+            .with_child((
+                Node::default(),
+                GameText {
+                    text: display_text(text),
+                    height: (size * height).clamp(10.0, 72.0),
+                    wrap: width * window_width,
+                    colour: Color::srgb(1.0, 0.95, 0.8),
                 },
             ));
         }
@@ -1241,79 +1270,97 @@ const SHORTCUT: &str = if cfg!(target_os = "macos") {
     "Ctrl"
 };
 
+/// How many subtitles show at once.
+const SUBTITLES: usize = 4;
+/// Each subtitle's size and brightness against the newest.
+const SUBTITLE_LOOKS: [(f32, f32); SUBTITLES] = [(1.0, 1.0), (0.82, 0.8), (0.72, 0.7), (0.66, 0.6)];
+/// The newest subtitle's line height, in window heights.
+const SUBTITLE_HEIGHT: f32 = 0.035;
+
+/// Shows what is being said, with what was said before below it.
+fn draw_subtitles(
+    game: Res<Game>,
+    camera: Single<&Camera, With<Camera3d>>,
+    mut band: Single<&mut Visibility, With<DialogueBox>>,
+    lines: Query<(Entity, &DialogueLine)>,
+    prompt: Single<Entity, With<ContinuePrompt>>,
+    mut commands: Commands,
+    mut shown: Local<Vec<GameText>>,
+) {
+    let host = &game.campaign.host;
+    let world = &host.world;
+    let mut said = Vec::new();
+    if let Some(current) = &world.dialogue.line
+        && (!current.read || !host.line_finished())
+    {
+        let text_of = |id| {
+            host.text
+                .get(id)
+                .map_or_else(|| format!("<text {id}>"), |entry| entry.text.clone())
+        };
+        said.push(
+            current
+                .temporary
+                .clone()
+                .unwrap_or_else(|| text_of(current.text)),
+        );
+        let mut earlier = world.dialogue.history.iter().rev().peekable();
+        if current.temporary.is_none() {
+            earlier.next_if_eq(&&current.text);
+        }
+        said.extend(earlier.take(SUBTITLES - 1).map(|&id| text_of(id)));
+    }
+    **band = if said.is_empty() {
+        Visibility::Hidden
+    } else {
+        Visibility::Visible
+    };
+    let Some(screen) = camera.logical_viewport_size() else {
+        return;
+    };
+    let newest = screen.y * SUBTITLE_HEIGHT;
+    let wrap = screen.x * 0.8;
+    let texts: Vec<GameText> = (0..SUBTITLES)
+        .map(|age| {
+            let (size, light) = SUBTITLE_LOOKS[age];
+            GameText {
+                text: said.get(age).map_or(String::new(), |t| display_text(t)),
+                height: newest * size,
+                wrap,
+                colour: Color::srgb(light, light, light),
+            }
+        })
+        .collect();
+    if *shown == texts {
+        return;
+    }
+    for (entity, line) in &lines {
+        commands.entity(entity).insert(texts[line.0].clone());
+    }
+    commands.entity(*prompt).insert(GameText {
+        text: "Continue".to_owned(),
+        height: newest * 0.8,
+        wrap,
+        colour: Color::srgb(1.0, 0.85, 0.25),
+    });
+    *shown = texts;
+}
+
 #[allow(clippy::type_complexity)]
 fn draw_ui(
     game: Res<Game>,
     time: Res<Time>,
-    mut dialogue: Single<
-        &mut Visibility,
-        (
-            With<DialogueBox>,
-            Without<Widescreen>,
-            Without<TempleOverlay>,
-        ),
-    >,
-    mut speaker: Single<
-        &mut Text,
-        (
-            With<DialogueSpeaker>,
-            Without<DialogueText>,
-            Without<Caption>,
-            Without<StatusLine>,
-        ),
-    >,
-    mut line: Single<
-        &mut Text,
-        (
-            With<DialogueText>,
-            Without<DialogueSpeaker>,
-            Without<Caption>,
-            Without<StatusLine>,
-        ),
-    >,
-    mut status: Single<
-        &mut Text,
-        (
-            With<StatusLine>,
-            Without<Caption>,
-            Without<DialogueText>,
-            Without<DialogueSpeaker>,
-        ),
-    >,
-    mut bars: Query<
-        &mut Visibility,
-        (
-            With<Widescreen>,
-            Without<DialogueBox>,
-            Without<TempleOverlay>,
-        ),
-    >,
+    keys: Res<ButtonInput<KeyCode>>,
+    mut help: ResMut<Help>,
+    mut status: Single<&mut Text, With<StatusLine>>,
+    mut bars: Query<&mut Visibility, (With<Widescreen>, Without<TempleOverlay>)>,
     mut curtain: Single<&mut BackgroundColor, With<FadeCurtain>>,
-    mut temple: Single<
-        &mut Visibility,
-        (
-            With<TempleOverlay>,
-            Without<DialogueBox>,
-            Without<Widescreen>,
-        ),
-    >,
+    mut temple: Single<&mut Visibility, (With<TempleOverlay>, Without<Widescreen>)>,
 ) {
     let host = &game.campaign.host;
     let world = &host.world;
-    match &world.dialogue.line {
-        Some(current) if !current.read || !host.line_finished() => {
-            let (who, text) = match &current.temporary {
-                Some(text) => (String::new(), text.clone()),
-                None => host.text.get(current.text).map_or_else(
-                    || (String::new(), format!("<text {}>", current.text)),
-                    |entry| (speaker_name(&entry.narrator), entry.text.clone()),
-                ),
-            };
-            **dialogue = Visibility::Visible;
-            speaker.0 = who;
-            line.0 = display_text(&text);
-        }
-        _ => **dialogue = Visibility::Hidden,
+    if keys.just_pressed(KeyCode::F1) {
+        help.0 = !help.0;
     }
     let challenges: Vec<String> = world
         .challenges
@@ -1329,16 +1376,20 @@ fn draw_ui(
         .as_ref()
         .filter(|(_, until)| time.elapsed_secs_f64() < *until)
         .map_or(String::new(), |(message, _)| format!("   {message}"));
-    status.0 = format!(
-        "{}   {}{}{notice}\nWASD pan | Q/E or right drag rotate | R/F tilt | wheel zoom | click act | Shift+click look | T throw | L leash | Space next line | P pause | {SHORTCUT}+S save | {SHORTCUT}+O load",
-        world.land_name,
-        if challenges.is_empty() {
-            String::new()
-        } else {
-            format!("Challenges: {}", challenges.join(", "))
-        },
-        if game.paused { "   [paused]" } else { "" },
-    );
+    status.0 = if !help.0 {
+        notice.trim_start().to_owned()
+    } else {
+        format!(
+            "{}   {}{}{notice}\nWASD pan | Q/E or right drag rotate | R/F tilt | wheel zoom | click act | Shift+click look | T throw | L leash | Space next line | P pause | {SHORTCUT}+S save | {SHORTCUT}+O load",
+            world.land_name,
+            if challenges.is_empty() {
+                String::new()
+            } else {
+                format!("Challenges: {}", challenges.join(", "))
+            },
+            if game.paused { "   [paused]" } else { "" },
+        )
+    };
     for mut bar in &mut bars {
         *bar = if world.camera.widescreen {
             Visibility::Visible
