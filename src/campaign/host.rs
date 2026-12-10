@@ -719,12 +719,13 @@ impl CampaignHost {
                 a[5].float(),
                 a[6].truthy(),
             )),
+            // (type, position, radius, excluding scripted): no subtype.
             "CALL_FLYING" => object(self.find(
                 a[0].int(),
-                a[1].int(),
-                vec3(a, 2),
-                a[5].float().max(10.0),
-                a[6].truthy(),
+                super::world::ANY_SUBTYPE,
+                vec3(a, 1),
+                a[4].float().max(10.0),
+                a[5].truthy(),
             )),
             "CALL_NEAR_IN_STATE" => object(self.find(
                 a[0].int(),
