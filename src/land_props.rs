@@ -1,10 +1,12 @@
 mod animals;
 mod decor;
+mod footprints;
 mod script_models;
 mod special_statics;
 mod villagers;
 
 pub(crate) use animals::AnimalAnimationPlugin;
+pub use footprints::{Footprint, FootprintPlugin, Ground};
 pub use script_models::{Look, ModelAssets, ModelLibrary};
 pub use villagers::{AnimationMode, VillagerAnimationPlugin, VillagerPlayback};
 
@@ -126,6 +128,7 @@ struct ModelPart {
 struct Model {
     parts: Vec<ModelPart>,
     rig: Option<villagers::Rig>,
+    footprint: Option<footprints::FootprintData>,
 }
 
 impl Model {
@@ -414,7 +417,10 @@ impl LandProps {
             .models
             .into_iter()
             .map(|(id, model)| {
-                let bounds = physics.then(|| model.bounds());
+                let bounds = (physics && !model.parts.is_empty()).then(|| model.bounds());
+                let footprint = model
+                    .footprint
+                    .map(|footprint| footprint.upload(images, materials));
                 let parts: Vec<_> = model
                     .parts
                     .into_iter()
@@ -425,7 +431,7 @@ impl LandProps {
                         (meshes.add(part.mesh), materials.add(part.material))
                     })
                     .collect();
-                (id, (parts, model.rig, bounds))
+                (id, (parts, model.rig, bounds, footprint))
             })
             .collect();
 
@@ -438,7 +444,13 @@ impl LandProps {
         }
         let mut identity_binds = BTreeMap::new();
         for (index, placement) in self.placements.into_iter().enumerate() {
-            let (parts, rig, bounds) = &models[&placement.mesh];
+            let (parts, rig, bounds, footprint) = &models[&placement.mesh];
+            // Lays the model's footprint under the entity drawn for it.
+            let painted = |commands: &mut Commands, entity: Entity| {
+                if let Some(footprint) = footprint {
+                    commands.entity(entity).insert(footprint.clone());
+                }
+            };
             if let (PropKind::Villager(walk, origin), Some(rig)) = (placement.kind, rig) {
                 let bindposes = identity_binds.entry(rig.len()).or_insert_with(|| {
                     inverse_binds.add(SkinnedMeshInverseBindposes::from(vec![
@@ -530,6 +542,10 @@ impl LandProps {
                             ));
                         }
                     });
+                    // The tree's root is unscaled; its footprint is not.
+                    if let Some(footprint) = footprint {
+                        tree.insert(footprint.scaled(placement.transform.scale.x));
+                    }
                     continue;
                 }
             }
@@ -559,10 +575,12 @@ impl LandProps {
                                 .spawn((Mesh3d(mesh.clone()), MeshMaterial3d(material.clone())));
                         }
                     });
+                    let actor = actor.id();
+                    painted(commands, actor);
                     continue;
                 }
             }
-            commands
+            let prop = commands
                 .spawn((
                     placement.transform,
                     Visibility::default(),
@@ -572,7 +590,9 @@ impl LandProps {
                     for (mesh, material) in parts {
                         prop.spawn((Mesh3d(mesh.clone()), MeshMaterial3d(material.clone())));
                     }
-                });
+                })
+                .id();
+            painted(commands, prop);
         }
         if let Some(villages) = self.villages {
             commands.insert_resource(villages);
@@ -1052,10 +1072,15 @@ fn parse_mesh(bytes: &[u8], finished: bool, animated: bool) -> io::Result<Model>
             });
         }
     }
-    if result.is_empty() {
+    let footprint = footprints::FootprintData::read(bytes)?;
+    if result.is_empty() && footprint.is_none() {
         return Err(invalid("no visible L3D geometry"));
     }
-    Ok(Model { parts: result, rig })
+    Ok(Model {
+        parts: result,
+        rig,
+        footprint,
+    })
 }
 
 fn read_rgba4444(pixels: &[u8], width: u32, height: u32) -> Image {

@@ -10,8 +10,8 @@ use std::{
 use bevy::{mesh::skinning::SkinnedMeshInverseBindposes, prelude::*};
 
 use super::{
-    ABODE_TABLE, FEATURE_TABLE, MOBILE_STATIC_TABLE, MeshDirectory, Model, Pack, TREE_TABLE,
-    animals, invalid, parse_mesh, read_rgba4444, read_texture, record_name, section,
+    ABODE_TABLE, FEATURE_TABLE, Footprint, MOBILE_STATIC_TABLE, MeshDirectory, Model, Pack,
+    TREE_TABLE, animals, invalid, parse_mesh, read_rgba4444, read_texture, record_name, section,
     special_statics::unpack_model,
     villagers::{self, RenderPart, Rig, WalkClip},
     word,
@@ -82,6 +82,7 @@ struct Loaded {
     rig: Option<Rig>,
     mesh: usize,
     walk: Option<WalkClip>,
+    footprint: Option<Footprint>,
 }
 
 /// Loads original models on first use and spawns them.
@@ -137,16 +138,18 @@ impl ModelLibrary {
         }
         let loaded = self.loaded.get(&look)?.as_ref()?;
         let Some(rig) = &loaded.rig else {
-            return Some(
-                commands
-                    .spawn((transform, Visibility::default()))
-                    .with_children(|object| {
-                        for (mesh, material) in &loaded.parts {
-                            object.spawn((Mesh3d(mesh.clone()), MeshMaterial3d(material.clone())));
-                        }
-                    })
-                    .id(),
-            );
+            let entity = commands
+                .spawn((transform, Visibility::default()))
+                .with_children(|object| {
+                    for (mesh, material) in &loaded.parts {
+                        object.spawn((Mesh3d(mesh.clone()), MeshMaterial3d(material.clone())));
+                    }
+                })
+                .id();
+            if let Some(footprint) = &loaded.footprint {
+                commands.entity(entity).insert(footprint.clone());
+            }
+            return Some(entity);
         };
         let binds = self
             .identity_binds
@@ -368,7 +371,11 @@ impl ModelLibrary {
                 )
             })
             .collect();
+        let footprint = model
+            .footprint
+            .map(|footprint| footprint.upload(assets.images, assets.materials));
         Loaded {
+            footprint,
             parts,
             walk: walk.filter(|_| model.rig.is_some()),
             rig: model.rig,

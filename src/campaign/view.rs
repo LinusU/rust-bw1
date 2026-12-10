@@ -25,8 +25,8 @@ use super::{
 use crate::{
     land_environment::{LandEnvironmentPlugin, LandSurface, SceneClock},
     land_props::{
-        AnimalAnimationPlugin, LandProps, Look, ModelAssets, ModelLibrary, PropOrigin,
-        VillagerAnimationPlugin, VillagerPlayback,
+        AnimalAnimationPlugin, FootprintPlugin, Ground, LandProps, Look, ModelAssets, ModelLibrary,
+        PropOrigin, VillagerAnimationPlugin, VillagerPlayback,
     },
     land_view::{spawn_terrain, world_position},
     land_villages::VillagerMotion,
@@ -186,6 +186,7 @@ pub fn run(
             LandEnvironmentPlugin,
             VillagerAnimationPlugin,
             AnimalAnimationPlugin,
+            FootprintPlugin,
         ))
         .add_systems(Startup, (setup_view, setup_ui, load_land).chain())
         .add_systems(
@@ -419,6 +420,7 @@ fn load_land(
     }
     visuals.by_object.clear();
     visuals.linked = false;
+    commands.insert_resource(Ground(landscape.clone()));
     for entity in spawn_terrain(
         &mut commands,
         &landscape,

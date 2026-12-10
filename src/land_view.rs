@@ -36,7 +36,8 @@ use crate::{
     land_environment::{LandEnvironmentPlugin, LandSurface, SceneClock, WaterSurface},
     land_physics::{LandPhysicsPlugin, TerrainColliderBuilder, TerrainGround, ThrowControlsPlugin},
     land_props::{
-        AnimalAnimationPlugin, AnimationMode, LandProps, VillagerAnimationPlugin, VillagerPlayback,
+        AnimalAnimationPlugin, AnimationMode, FootprintPlugin, Ground, LandProps,
+        VillagerAnimationPlugin, VillagerPlayback,
     },
     land_spells::LandSpellsPlugin,
     land_villages::{Navigation, VillageSimulationPlugin},
@@ -240,6 +241,7 @@ pub fn run(
     .add_plugins((
         LandEnvironmentPlugin,
         VillagerAnimationPlugin,
+        FootprintPlugin,
         AnimalAnimationPlugin,
     ))
     .add_systems(Startup, setup_land);
@@ -338,6 +340,7 @@ fn setup_land(
         &clock,
         capture.is_none(),
     );
+    commands.insert_resource(Ground(source.landscape.clone()));
     if let Some(props) = source.props.take() {
         let obstacles = props.spawn(
             &mut commands,
