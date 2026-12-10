@@ -23,6 +23,8 @@ pub const LEASHED_TO_HAND: f32 = -1.0;
 pub const DEV_STAGE: i32 = 2002;
 /// The action a script last told the creature to do.
 pub const ACTION: i32 = 2003;
+/// The creature action that starts a fight with another creature.
+pub const FIGHT: i32 = 21;
 /// The creature action that throws one object at another.
 pub const THROW: i32 = 15;
 
@@ -112,6 +114,9 @@ pub fn call(
         "CREATURE_DO_ACTION" => {
             let (creature, action, target, with) =
                 (a[0].object(), a[1].int(), a[2].object(), a[3].object());
+            if action == FIGHT && target != 0 {
+                world.start_fight(creature, target);
+            }
             if action == THROW && target != 0 && with != 0 {
                 // Throw `target` at `with`.
                 world.throw_at(target, world.position(creature) + Vec3::Y * 6.0, with);
@@ -201,7 +206,7 @@ pub fn call(
             vec![]
         }
         "IS_CREATURE_AVAILABLE" => vec![Value::Bool(true)],
-        "IS_FIGHTING" => vec![Value::Bool(false)],
+        "IS_FIGHTING" => vec![Value::Bool(world.is_fighting(a[0].object()))],
         "GET_CREATURE_FIGHT_ACTION" => vec![Value::Float(0.0)],
         "CREATURE_FIGHT_QUEUE_HITS" => vec![Value::Float(0.0)],
         "GET_DESIRE" => vec![Value::Float(0.0)],

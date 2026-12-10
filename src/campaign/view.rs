@@ -662,6 +662,9 @@ fn player_hand(
     if keys.just_pressed(KeyCode::KeyL) {
         world.toggle_leash();
     }
+    if keys.just_pressed(KeyCode::KeyF) {
+        world.punch();
+    }
     if let Some(id) = world.hand.locked {
         if keys.just_pressed(KeyCode::KeyX) {
             world.interact(-1.0);

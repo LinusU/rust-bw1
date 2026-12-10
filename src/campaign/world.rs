@@ -384,6 +384,8 @@ pub struct World {
     pub creature: Option<u32>,
     /// When the current hand demonstration ends.
     pub hand_demo_until: f64,
+    /// Creatures fighting each other, in pairs.
+    pub fights: Vec<(u32, u32)>,
     /// How often each object has done each creature action.
     pub actions: BTreeMap<(u32, i32), u32>,
     /// Kinds of gate stone each plinth has received.
@@ -423,6 +425,15 @@ pub const FETCHING: i32 = 2006;
 pub const FETCH_REACH: f32 = 8.0;
 /// Beyond this the leash goes slack and the creature stays put.
 pub const LEASH_REACH: f32 = 120.0;
+/// Property scripts read as a fighter's remaining strength, from 0 to 1.
+pub const FIGHT_HEALTH: i32 = 33;
+/// Strength a fighter loses each second of a fight.
+pub const FIGHT_WEAR: f32 = 0.02;
+/// Strength a blow the player lands takes off the other fighter.
+pub const BLOW: f32 = 0.08;
+/// A fighter this weak has lost.
+pub const BEATEN: f32 = 0.1;
+
 /// How fast thrown objects fall, in game units per second squared.
 pub const GRAVITY: f32 = 30.0;
 /// Property slot holding what a thrown object was aimed at.
@@ -498,6 +509,7 @@ impl World {
             hand_demo_until: 0.0,
             plinths: BTreeMap::new(),
             actions: BTreeMap::new(),
+            fights: Vec::new(),
             movie: None,
             inside_temple: None,
             events: Default::default(),
@@ -518,6 +530,7 @@ impl World {
         self.objects.clear();
         self.challenges.clear();
         self.plinths.clear();
+        self.fights.clear();
         self.screen_texts.clear();
         self.hand.held = None;
         self.land_name = name.to_owned();
@@ -768,6 +781,66 @@ impl World {
         if let Some(object) = self.get_mut(id) {
             object.position = from;
             object.velocity = velocity;
+        }
+    }
+
+    /// Two creatures start fighting.
+    pub fn start_fight(&mut self, a: u32, b: u32) {
+        if a == b || self.get(a).is_none() || self.get(b).is_none() || self.is_fighting(a) {
+            return;
+        }
+        for id in [a, b] {
+            if let Some(fighter) = self.get_mut(id) {
+                fighter.properties.insert(FIGHT_HEALTH, 1.0);
+            }
+        }
+        self.fights.push((a, b));
+        self.say(format!("{a} fights {b}"));
+    }
+
+    pub fn is_fighting(&self, id: u32) -> bool {
+        self.fights.iter().any(|(a, b)| *a == id || *b == id)
+    }
+
+    /// The player's creature lands a blow on whoever it is fighting.
+    pub fn punch(&mut self) {
+        let Some(creature) = self.creature else {
+            return;
+        };
+        let opponent = self.fights.iter().find_map(|(a, b)| {
+            (*a == creature)
+                .then_some(*b)
+                .or((*b == creature).then_some(*a))
+        });
+        if let Some(opponent) = opponent
+            && let Some(object) = self.get_mut(opponent)
+        {
+            let health = object.properties.entry(FIGHT_HEALTH).or_insert(1.0);
+            *health = (*health - BLOW).max(0.0);
+        }
+    }
+
+    /// Fighters wear each other down until one is beaten.
+    fn update_fights(&mut self, seconds: f32) {
+        let fights = std::mem::take(&mut self.fights);
+        for (a, b) in fights {
+            let mut beaten = None;
+            for id in [a, b] {
+                match self.get_mut(id) {
+                    Some(fighter) => {
+                        let health = fighter.properties.entry(FIGHT_HEALTH).or_insert(1.0);
+                        *health = (*health - FIGHT_WEAR * seconds).max(0.0);
+                        if *health < BEATEN {
+                            beaten = Some(id);
+                        }
+                    }
+                    None => beaten = Some(id),
+                }
+            }
+            match beaten {
+                Some(loser) => self.say(format!("{loser} loses the fight")),
+                None => self.fights.push((a, b)),
+            }
         }
     }
 
@@ -1091,6 +1164,7 @@ impl World {
                 speed: object.kind.speed(),
             });
         }
+        self.update_fights(seconds);
         let mut flocks: Vec<(u32, Vec3)> = Vec::new();
         let mut landings: Vec<(Vec3, f32)> = Vec::new();
         let mut knocked: Vec<(u32, Vec3)> = Vec::new();
