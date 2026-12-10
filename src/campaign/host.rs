@@ -57,7 +57,7 @@ pub struct CampaignHost {
     pub install: Option<std::path::PathBuf>,
     /// Lands entered while scripts ran.
     pub entered: Vec<String>,
-    rng: u64,
+    pub(super) rng: u64,
 }
 
 fn vec3(args: &[Value], at: usize) -> Vec3 {

@@ -11,7 +11,19 @@ use bevy::math::{Quat, Vec2, Vec3};
 use crate::legacy::Landscape;
 
 /// Script object types (`SCRIPT_OBJECT_TYPE`), in the order the scripts use.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Default)]
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    PartialEq,
+    Eq,
+    Hash,
+    PartialOrd,
+    Ord,
+    Default,
+    serde::Serialize,
+    serde::Deserialize,
+)]
 #[repr(u32)]
 pub enum ObjectType {
     #[default]
@@ -166,14 +178,14 @@ impl Default for Spawn {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Motion {
     pub target: Vec3,
     pub radius: f32,
     pub speed: f32,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Object {
     pub id: u32,
     pub kind: ObjectType,
@@ -237,14 +249,14 @@ impl Object {
 /// `SCRIPT_FIND_TYPE_ANY`.
 pub const ANY_SUBTYPE: i32 = 5000;
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Highlight {
     /// 0 bronze, 1 silver, 2 gold and so on (`HIGHLIGHT_INFO`).
     pub kind: i32,
     pub challenge: i32,
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct CameraMove {
     pub from: Vec3,
     pub to: Vec3,
@@ -263,7 +275,7 @@ impl CameraMove {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Camera {
     pub position: Vec3,
     pub focus: Vec3,
@@ -281,7 +293,7 @@ impl Camera {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Line {
     pub text: i32,
     pub started: f64,
@@ -289,7 +301,7 @@ pub struct Line {
     pub temporary: Option<String>,
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct Dialogue {
     pub owner: Option<u32>,
     pub line: Option<Line>,
@@ -297,14 +309,14 @@ pub struct Dialogue {
     pub history: Vec<i32>,
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct Spirit {
     pub visible: bool,
     pub pointing: Option<Vec3>,
     pub speaking: bool,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Challenge {
     pub id: i32,
     pub title: i32,
@@ -313,7 +325,7 @@ pub struct Challenge {
     pub position: Vec3,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct ScreenText {
     pub text: String,
     /// Left, top, width and height as fractions of the screen, then the
@@ -324,7 +336,7 @@ pub struct ScreenText {
     pub permanent: bool,
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct Fade {
     pub target: f32,
     pub from: f32,
@@ -349,14 +361,14 @@ impl Fade {
 
 /// Things the player did since scripts last looked, gathered by the front-end
 /// or the autoplayer.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct Input {
     pub clicked: Option<u32>,
     pub keys: Vec<i32>,
     pub skip_line: bool,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Hand {
     pub position: Vec3,
     pub held: Option<u32>,
@@ -367,8 +379,11 @@ pub struct Hand {
     pub locked: Option<u32>,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct World {
     pub land_name: String,
+    /// Read again from the installation when a saved game is loaded.
+    #[serde(skip)]
     pub landscape: Option<std::sync::Arc<Landscape>>,
     pub objects: BTreeMap<u32, Object>,
     next_id: u32,
@@ -379,6 +394,7 @@ pub struct World {
     pub dialogue: Dialogue,
     pub spirits: [Spirit; 3],
     pub hand: Hand,
+    #[serde(skip)]
     pub input: Input,
     pub challenges: Vec<Challenge>,
     pub screen_texts: Vec<ScreenText>,
@@ -400,6 +416,7 @@ pub struct World {
     /// Blows each fighter has landed in its current fight.
     pub fight_hits: BTreeMap<u32, u32>,
     /// How often each object has done each creature action.
+    #[serde(with = "super::save::pairs")]
     pub actions: BTreeMap<(u32, i32), u32>,
     /// Kinds of gate stone each plinth has received.
     pub plinths: BTreeMap<u32, std::collections::BTreeSet<i32>>,
@@ -412,12 +429,15 @@ pub struct World {
     /// Visual effects running on the land.
     pub effects: Vec<VisualEffect>,
     next_effect: u64,
+    #[serde(skip)]
     pub log: Vec<String>,
+    #[serde(skip)]
     pub verbose: bool,
 }
 
 /// A particle effect from `Data/Spells/ZSpellFiles` running on the land.
-#[derive(Clone, Debug)]
+/// Saved with its file by name; see [`super::save::SavedEffect`].
+#[derive(Clone, Debug, serde::Serialize)]
 pub struct VisualEffect {
     /// Tells effects apart, even across lands.
     pub serial: u64,

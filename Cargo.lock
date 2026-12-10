@@ -4273,6 +4273,7 @@ dependencies = [
  "avian3d",
  "bevy",
  "flate2",
+ "glam",
  "image",
  "serde",
  "serde_json",

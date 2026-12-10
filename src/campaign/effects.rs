@@ -120,3 +120,13 @@ pub fn miracle_in_hand(kind: i32) -> Option<&'static str> {
         _ => return None,
     })
 }
+
+/// The effect file called `name`, as one of the tables above names it.
+pub fn file_named(name: &str) -> Option<&'static str> {
+    let tables: [fn(i32) -> Option<&'static str>; 4] =
+        [spot_visual, magic, miracle, miracle_in_hand];
+    tables
+        .iter()
+        .flat_map(|table| (-1..=256).filter_map(table))
+        .find(|file| *file == name)
+}

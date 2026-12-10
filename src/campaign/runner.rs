@@ -20,7 +20,7 @@ pub struct Campaign {
     pub install: PathBuf,
     pub vm: Vm,
     pub host: CampaignHost,
-    accumulator: f64,
+    pub(super) accumulator: f64,
     pub land_changes: Vec<String>,
 }
 
