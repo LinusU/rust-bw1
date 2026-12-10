@@ -266,8 +266,14 @@ pub fn call(
             }
             vec![]
         }
+        // (player): the player lets go of the leash, as scripts do once
+        // the creature has caught what it was leashed to.
         "TOGGLE_LEASH" => {
-            world.toggle_leash();
+            if let Some(creature) = world.creature
+                && let Some(object) = world.get_mut(creature)
+            {
+                object.properties.remove(&LEASHED_TO);
+            }
             vec![]
         }
         "SET_LEASH_WORKS" => vec![],
