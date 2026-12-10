@@ -428,6 +428,8 @@ enum Rule {
         max_speed: f32,
         damping: f32,
         floor: bool,
+        /// How fast the ground slows what slides on it.
+        drag: f32,
     },
     ChangeScale {
         from: f32,
@@ -706,6 +708,7 @@ fn compile(file: &EffectFile) -> EffectKind {
                     0.0
                 },
                 floor: class.kind == "UpdateRuleGravityWithFloor",
+                drag: n("GroundDrag", 0.0),
             },
             "UR_ChangeScale" => Rule::ChangeScale {
                 from: n("StartScale", 1.0),
@@ -1418,6 +1421,7 @@ impl Effect {
                         max_speed,
                         damping,
                         floor,
+                        drag,
                     } if applies => {
                         for atom in &mut collection.atoms {
                             atom.velocity.y -= gravity * seconds;
@@ -1435,6 +1439,11 @@ impl Effect {
                                     }
                                     atom.position.y = land;
                                     atom.velocity.y = atom.velocity.y.abs() * 0.1;
+                                    // The ground soon stops what slides on it.
+                                    let slide = Vec2::new(atom.velocity.x, atom.velocity.z);
+                                    let slide = slide.move_towards(Vec2::ZERO, drag * seconds);
+                                    atom.velocity.x = slide.x;
+                                    atom.velocity.z = slide.y;
                                 }
                             }
                         }
