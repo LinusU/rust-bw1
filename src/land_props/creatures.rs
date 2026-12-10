@@ -57,7 +57,10 @@ const FIDGETS: [&str; 5] = [
 ];
 const STRIKES: [&str; 3] = ["Cattack_high", "Cattack_belly", "Cattack_knee"];
 /// Every clip the engine plays.
-const PLAYED: [&str; 19] = [
+const PLAYED: [&str; 22] = [
+    "Nstart_sit",
+    "Csit",
+    "Csleep",
     "Cfrightened",
     "Ccast",
     STAND,
@@ -104,6 +107,8 @@ pub enum CreatureActivity {
     /// Cowering where it stands.
     Frightened,
     Cast,
+    Sit,
+    Sleep,
 }
 
 struct CreatureClip {
@@ -319,9 +324,11 @@ fn animate_creatures(
                 CreatureActivity::Slapped => Some("Chead_slap_r"),
                 CreatureActivity::Frightened => Some("Cfrightened"),
                 CreatureActivity::Cast => Some("Ccast"),
-                CreatureActivity::Stand | CreatureActivity::Move(_) | CreatureActivity::Stance => {
-                    None
-                }
+                CreatureActivity::Sit => Some("Nstart_sit"),
+                CreatureActivity::Stand
+                | CreatureActivity::Move(_)
+                | CreatureActivity::Stance
+                | CreatureActivity::Sleep => None,
             };
         }
         if activity == CreatureActivity::Stand {
@@ -350,6 +357,8 @@ fn animate_creatures(
                 }
                 gait
             }
+            CreatureActivity::Sit => "Csit",
+            CreatureActivity::Sleep => "Csleep",
             CreatureActivity::Stand | CreatureActivity::Frightened | CreatureActivity::Cast => {
                 STAND
             }

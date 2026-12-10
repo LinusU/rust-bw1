@@ -1291,8 +1291,11 @@ fn drive_creatures(
             CreatureActivity::Slapped
         } else {
             match object.properties.get(&ACTION).copied().unwrap_or(0.0) as i32 {
-                // `BeFrightenedOnTheSpot` and the casting actions the scripts
-                // use, from the action table in `info.dat`.
+                // `SitDown`, the two sleeps, `BeFrightenedOnTheSpot` and the
+                // casting actions the scripts use, from the action table in
+                // `info.dat`.
+                81 => CreatureActivity::Sit,
+                17 | 78 => CreatureActivity::Sleep,
                 174 => CreatureActivity::Frightened,
                 96 | 99 | 120 => CreatureActivity::Cast,
                 _ => CreatureActivity::Stand,
