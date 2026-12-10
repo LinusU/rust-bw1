@@ -28,7 +28,7 @@ use crate::{
     land_environment::{LandEnvironmentPlugin, LandSurface, SceneClock, Sky, SkyMood},
     land_props::{
         AnimalAnimationPlugin, CreatureActivity, CreatureAnimationPlugin, Doing, FootprintPlugin,
-        Grasp, Ground, LandProps, LayeredAnimationPlugin, LayeredRig, Look, ModelAssets,
+        Glow, Grasp, Ground, LandProps, LayeredAnimationPlugin, LayeredRig, Look, ModelAssets,
         ModelLibrary, PropOrigin, VillagerAnimationPlugin, VillagerPlayback,
     },
     land_view::{spawn_terrain, world_position},
@@ -661,6 +661,7 @@ fn temple_view(
     mut images: ResMut<Assets<Image>>,
     mut inverse_binds: ResMut<Assets<SkinnedMeshInverseBindposes>>,
     mut view: Query<&mut Transform, With<Camera3d>>,
+    mut glows: Query<&mut Transform, (With<Glow>, Without<Camera3d>)>,
     mut visibility: Query<&mut Visibility>,
 ) {
     let world = game.campaign.world();
@@ -713,6 +714,10 @@ fn temple_view(
     if let Ok(mut transform) = view.single_mut() {
         *transform = Transform::from_translation(TEMPLE_HALL + position)
             .looking_at(TEMPLE_HALL + focus, Vec3::Y);
+        // The hall stands unturned, so its flames face as the camera does.
+        for mut glow in &mut glows {
+            glow.rotation = transform.rotation;
+        }
     }
 }
 

@@ -18,6 +18,7 @@ use super::{
     layered::{self, Doing, Grasp, LayeredClips},
     parse_mesh, read_rgba4444, read_texture, record_name, section,
     special_statics::unpack_model,
+    temple_glows,
     villagers::{self, RenderPart, Rig, WalkClip},
     word,
 };
@@ -248,14 +249,23 @@ impl ModelLibrary {
                     .parts,
             );
         }
-        Ok(commands
+        let hall = commands
             .spawn((transform, Visibility::default()))
             .with_children(|hall| {
                 for (mesh, material) in parts {
                     hall.spawn((Mesh3d(mesh), MeshMaterial3d(material)));
                 }
             })
-            .id())
+            .id();
+        temple_glows::spawn(
+            &self.install,
+            commands,
+            hall,
+            assets.meshes,
+            assets.materials,
+            assets.images,
+        )?;
+        Ok(hall)
     }
 
     /// The camera's way into the temple: positions and focus points in the

@@ -5,6 +5,7 @@ mod footprints;
 mod layered;
 mod script_models;
 mod special_statics;
+mod temple_glows;
 mod villagers;
 
 pub(crate) use animals::AnimalAnimationPlugin;
@@ -12,6 +13,7 @@ pub use creatures::{CreatureActivity, CreatureAnimationPlugin};
 pub use footprints::{Footprint, FootprintPlugin, Ground};
 pub use layered::{Doing, Grasp, LayeredAnimationPlugin, LayeredRig};
 pub use script_models::{Look, ModelAssets, ModelLibrary};
+pub use temple_glows::Glow;
 pub use villagers::{AnimationMode, VillagerAnimationPlugin, VillagerPlayback};
 
 use std::{collections::BTreeMap, fs, io, path::Path};
