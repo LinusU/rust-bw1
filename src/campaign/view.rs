@@ -666,9 +666,6 @@ fn player_hand(
     if keys.just_pressed(KeyCode::KeyL) {
         world.toggle_leash();
     }
-    if keys.just_pressed(KeyCode::KeyB) {
-        world.punch();
-    }
     if let Some(id) = world.hand.locked {
         if keys.just_pressed(KeyCode::KeyX) {
             world.interact(-1.0);
@@ -718,6 +715,22 @@ fn player_hand(
         return;
     }
     let target = pick_object(world, (camera_view, camera_transform), cursor);
+    // In a fight, clicking the opponent strikes it, clicking the creature
+    // blocks and clicking the ground dodges there.
+    if let Some(creature) = world.creature
+        && let Some(opponent) = world.opponent(creature)
+    {
+        match target {
+            Some(id) if id == opponent => world.punch(),
+            Some(id) if id == creature => world.block(),
+            _ => {
+                if let Some(point) = ground {
+                    world.dodge(point);
+                }
+            }
+        }
+        return;
+    }
     match target {
         Some(id) => {
             let fetched = world.click(id);
@@ -1017,7 +1030,7 @@ fn draw_ui(
         })
         .collect();
     status.0 = format!(
-        "{}   {}{}\nWASD pan | Q/E or right drag rotate | R/F tilt | wheel zoom | click act | Shift+click look | T throw | L leash | B punch | Space next line | P pause",
+        "{}   {}{}\nWASD pan | Q/E or right drag rotate | R/F tilt | wheel zoom | click act | Shift+click look | T throw | L leash | Space next line | P pause",
         world.land_name,
         if challenges.is_empty() {
             String::new()
